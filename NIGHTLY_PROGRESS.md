@@ -15,7 +15,7 @@
 
 | # | 項目 | 狀態 | Commit |
 |---|---|---|---|
-| 0 | 效能回退調查與修復（mmproj 佔 VRAM） | 完成，已實測；27.5 目標在無干擾環境下尚未重測 | c9bc9df |
+| 0 | 效能回退調查與修復（mmproj 佔 VRAM） | 完成，已實測；2026-12-05 重測 27.89 tok/s，達到 27.5 目標 | c9bc9df |
 | 0 | File Engine 核心（解析、分塊、BM25、隔離） | 完成，已接入聊天並實測（GUI） | 7c196cb、見下方 |
 | 1 | Hugging Face 模型探索 | 完成，已實測（GUI） | 125a805 |
 | 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | 完成，已實測（整合測試 + GUI） | 125a805 |
@@ -26,7 +26,7 @@
 | 7 | AutoTune（含 64 位元 token 統計） | 完成，已實測（GUI，4B 模型） | ec32ccb |
 | 8 | Rust 推論引擎（正確性優先） | 實驗性完成（只有 CLI），已與 llama.cpp 對照 | 71a5cde；`docs/RUST_ENGINE.md` |
 | 9 | Agent、MCP、創作功能 | Agent 與 MCP 完成並實測（GUI）；File Engine 已接入聊天；創作功能（圖片、影片、語音）未開始 | 2bbbbc5、見下方 |
-| 10 | 整體測試、效能驗收、更新日誌 | 未開始 | |
+| 10 | 整體測試、效能驗收、更新日誌 | 完成：版本 0.2.0-alpha、14 頁巡覽 0 錯誤、35B 重測 27.89 tok/s、發行版與安裝檔已建置；報告見 `docs/NIGHTLY_REPORT_2026-12-05.md` | 見最後的 commit |
 
 ## 工作紀錄
 
@@ -76,8 +76,7 @@
   - 刪除：使用者確認後才刪；後端會重新掃描，只刪除仍在掃描結果中的檔案。
   - GUI 實測（把測試版複製到模擬的安裝資料夾）：
     - 找到 2 個殘留檔案，`notes.tmp` 正確略過。
-    - 偽造的刪除要求（`C:\Windows
-otepad.exe`）被拒絕。
+    - 偽造的刪除要求（`C:\Windows\notepad.exe`）被拒絕。
     - 確認對話框列出檔案；清理後重新掃描為空。
   - 未測：真實的 NSIS 版本升級流程（目前只有 0.1.0 一個安裝版本）。
 - AutoTune（`crates/runllama-core/src/autotune.rs`、`src/components/AutoTune.tsx`，位在「效能測試」頁）：

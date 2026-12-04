@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "runllama-app"
-version = "0.1.0-alpha"
+version = "0.2.0-alpha"
 dependencies = [
  "base64 0.23.1",
  "keyring",
@@ -3814,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "runllama-cli"
-version = "0.1.0-alpha"
+version = "0.2.0-alpha"
 dependencies = [
  "clap",
  "runllama-core",
@@ -3825,7 +3825,7 @@ dependencies = [
 
 [[package]]
 name = "runllama-core"
-version = "0.1.0-alpha"
+version = "0.2.0-alpha"
 dependencies = [
  "base64 0.23.1",
  "chardetng",

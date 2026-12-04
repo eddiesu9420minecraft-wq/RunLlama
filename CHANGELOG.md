@@ -1,7 +1,40 @@
 # Changelog
 
 All notable changes to RunLlama are recorded here. Dates are ISO 8601.
-Nothing in this file has been released; `v0.1.0-alpha` is a development build.
+Nothing in this file has been released; `v0.1.0-alpha` and `v0.2.0-alpha` are development builds.
+
+## [0.2.0-alpha] — 2026-12-05 (unreleased)
+
+Built on the `nightly` branch. Every item below was tested on the development machine (RTX 4050 Laptop 6 GB, Ryzen 7 7445HS, 32 GB, Windows 11) unless it says otherwise. Details and measurements are in `NIGHTLY_PROGRESS.md` and the documents under `docs/`.
+
+### Fixed
+- Generation slowdown on large models with a vision projector: the projector is no longer always placed on the GPU. In "auto" it is loaded only when it fits, otherwise when an image is sent (c9bc9df). Qwen3.6-35B-A3B Q2_K_XL: 22.0 → 25.1 tok/s in the GUI while a video was playing; a quieter rerun with the CLI benchmark (ctx 16384, 400 tokens × 3) gave 27.43 / 28.11 / 28.14, average **27.89 tok/s**. See `docs/PERF_REGRESSION_2026-12-04.md`.
+- AutoTune and chat: a request sent on a kept-alive connection that llama-server had just closed failed with "error sending request". It is now retried once when it failed before reaching the server, and idle connections are dropped after 4 s.
+
+### Added
+- **Explore and Downloads** (125a805): Hugging Face search, repository details, per-file fit estimate, downloads with pause/resume (survives restarts), SHA-256 check, 1–6 parallel downloads, speed limit, free-space check, no duplicates, token stored in the Windows Credential Manager.
+- **Several models at once** (b01bcfb): up to 3 extra models next to the main one, each its own llama-server on 127.0.0.1 with a random port and key; refused when the memory budget does not fit; chat can talk to any loaded model.
+- **Vision projector on demand** (c9bc9df, 19a35ad): added when an image is sent (8.7 s on the 35B model), removed again from the chat bar. `docs/VISION_MODES.md`.
+- **`ssd://` storage root** (d4e955d): one folder for the database, models, downloads and attachments; can be moved (same drive: rename; other drive: copy, verify, then remove); refuses the program folder, system folders, drive roots, links and non-empty folders.
+- **Clean-up of older versions** (02d6f82): files an earlier RunLlama left in its program folder are listed in Settings and removed only after you confirm; development and portable copies are never scanned.
+- **AutoTune** (ec32ccb): tries launch settings that do not change the output (flash attention, micro-batch, threads), loads each for real and measures generation, prompt, TTFT, load time, disk read, VRAM, RAM and CPU/GPU use; "apply and load" for the one you pick. File Engine token and line counts are now 64-bit.
+- **Long documents in chat** (2bbbbc5): attachments that do not fit in about half the context are indexed and only the parts matching the question are sent, each labelled with file, page and lines; the reply shows how much was sent. Short attachments are still sent whole, now marked as untrusted data.
+- **Agent** (73281a9): tool-calling with local read-only tools: calculate, current time, search and read attached documents.
+- **MCP client** (73281a9): stdio servers you add; started directly, never through a shell; batch files and scripts refused; each tool must be allowed; processes end with the app.
+- **Experimental Rust inference engine** (71a5cde): `runllama engine`, CPU, llama architecture, 11 weight types, SentencePiece tokenizer. Against llama.cpp on stories15M it gives the same top-1 token in 285–286 of 288 teacher-forced steps, a smaller difference than between llama.cpp's own CPU and GPU runs. It is 3.5–4× slower. `docs/RUST_ENGINE.md`.
+
+### Changed
+- Version 0.2.0-alpha. `runllama pull` now points to Explore / Downloads in the desktop app.
+- The sidebar no longer marks Explore, Downloads, Agent and MCP as planned.
+
+### Not done in this version
+- Image, video and voice generation (need extra runtimes and model downloads).
+- MCP over HTTP/SSE, MCP resources and prompts, asking before every MCP call (an allow-list is used instead).
+- Rust engine: other architectures, BPE tokenizers, GPU, mmap, batched prompts.
+
+### Known issues
+- Reloading the page during a generation does not cancel it in the backend; the next request waits until it ends.
+- `llama-fit-params` estimates a larger compute buffer than llama-server uses, so "auto" may defer the vision projector for small models that would fit.
 
 ## [0.1.0-alpha] — 2026-12-04 (unreleased)
 

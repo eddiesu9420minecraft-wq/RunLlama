@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/runllama-core", "crates/runllama-cli", "src-tauri"]
 
 [workspace.package]
-version = "0.1.0-alpha"
+version = "0.2.0-alpha"
 edition = "2021"
 authors = ["Pikara"]
 license = "MIT"

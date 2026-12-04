@@ -5,7 +5,7 @@
 RunLlama 是一個在你自己電腦上管理與執行本地 AI 模型的桌面應用程式與 CLI。
 永久免費、沒有帳號、沒有訂閱、沒有廣告、沒有遙測。所有推理都在本機完成。
 
-**目前狀態：`v0.1.0-alpha`（開發中的第一階段，尚未正式發布）。**
+**目前狀態：`v0.2.0-alpha`（開發中，尚未正式發布）。**
 這份文件只描述已經實作並實測的功能；尚未完成的部分在[功能狀態](#功能狀態)中明確標示。
 
 English summary: [see below](#english).
@@ -71,9 +71,10 @@ runllama benchmark <model>          實測速度與記憶體，可 --json / --cs
 runllama monitor                    即時硬體使用狀況
 runllama config [show|discover|add-dir|remove-dir|set-server]
 runllama remove <model>             從清單移除（--delete-file 才會刪檔）
+runllama engine <model.gguf>        實驗性：用內建的 Rust 引擎生成（CPU、llama 架構，見 docs/RUST_ENGINE.md）
 ```
 
-`<model>` 可以是檔案路徑或檔名的一部分。`pull`、`image`、`video` 尚未實作，執行時會明確告知並以非零代碼結束。
+`<model>` 可以是檔案路徑或檔名的一部分。`pull`、`image`、`video` 尚未實作（下載模型請用桌面程式的「模型探索」與「下載管理」），執行時會明確告知並以非零代碼結束。
 
 ## 功能狀態
 
@@ -86,11 +87,18 @@ runllama remove <model>             從清單移除（--delete-file 才會刪檔
 | 真實效能統計、Benchmark、硬體監控 | ✅ 已實作並實測（Windows） |
 | CLI：list / run / serve / stop / benchmark / monitor / config / remove | ✅ 已實作 |
 | Vulkan 後端 | ⚠️ 介面可選擇裝置，但本機沒有 Vulkan 版 llama.cpp，**尚未實測** |
-| 多 GPU、MoE 專家卸載 | ⚠️ 參數已接上 llama.cpp，**尚未實測**（開發機只有一張獨顯，且本機沒有 MoE 模型） |
+| 多 GPU、MoE 專家卸載 | ⚠️ 參數已接上 llama.cpp。MoE 模型（35B-A3B）用自動配置實測 27.89 tok/s；手動指定專家卸載與多 GPU **尚未實測**（開發機只有一張獨顯） |
 | `/v1/embeddings` | ⚠️ 由 llama-server 提供，**尚未實測** |
-| Hugging Face 搜尋與下載、下載管理 | ⏳ 規劃於 v0.2.0-alpha |
-| ComfyUI 圖片／影片生成 | ⏳ 規劃於 v0.3.0-alpha |
-| 語音、Agent、MCP、RunLlama 自有 API 閘道 | ⏳ 規劃於 v0.4.0-alpha |
+| Hugging Face 搜尋與下載、下載管理（暫停、續傳、SHA256、限速） | ✅ 已實作並實測（v0.2.0-alpha） |
+| 多模型同時載入、記憶體預算 | ✅ 已實作，用小模型實測 |
+| 視覺模組（mmproj）動態載入與卸載 | ✅ 已實作並實測，見 docs/VISION_MODES.md |
+| 長文件問答（File Engine：依問題擷取段落並標示來源） | ✅ 已實作並實測 |
+| `ssd://` 可搬移的儲存位置、舊版殘留清理 | ✅ 已實作並實測 |
+| AutoTune（實測幾組不影響輸出的啟動參數） | ✅ 已實作並實測 |
+| Agent（本機唯讀工具）、MCP 用戶端（stdio） | ✅ 已實作並實測（alpha） |
+| Rust 推論引擎 | 🧪 實驗性，只有 CLI；llama 架構、CPU，已與 llama.cpp 對照，見 docs/RUST_ENGINE.md |
+| ComfyUI 圖片／影片生成、語音 | ⏳ 規劃中 |
+| RunLlama 自有 API 閘道 | ⏳ 規劃中 |
 | macOS、Linux | ⏳ 程式碼以跨平台方式撰寫，但**從未在這些平台建置或測試** |
 
 ## 原則
@@ -112,8 +120,10 @@ RunLlama 以 [MIT 授權](LICENSE) 釋出。
 
 RunLlama is a free, local-first desktop app and CLI for managing and running AI models on your own hardware. No account, no subscription, no ads, no telemetry.
 
-Status: `v0.1.0-alpha`, first development stage, not released. It currently provides local GGUF model management, llama.cpp process management (CUDA / CPU / hybrid, tested on an RTX 4050 Laptop 6 GB), a streaming chat UI, real measured performance statistics, a benchmark with JSON/CSV/log export, hardware monitoring (Windows), and a CLI that shares the same Rust core.
+Status: `v0.2.0-alpha`, in development, not released. It provides local GGUF model management, llama.cpp process management (CUDA / CPU / hybrid, tested on an RTX 4050 Laptop 6 GB), a streaming chat UI, real measured performance statistics, a benchmark with JSON/CSV/log export, hardware monitoring (Windows), and a CLI that shares the same Rust core.
 
-Not implemented yet: model downloads, ComfyUI image/video generation, voice, agents, MCP. Vulkan, multi-GPU, MoE offload and embeddings are wired through to llama.cpp but untested. macOS and Linux have never been built or tested.
+New in v0.2.0-alpha: Hugging Face search and downloads (pause, resume, SHA-256 check, speed limit), several models loaded at once with a memory budget, on-demand vision projector, long-document Q&A with cited sources (File Engine), a movable `ssd://` storage root, clean-up of files left by older versions, AutoTune, an agent with local read-only tools, an MCP client (stdio), and an experimental pure-Rust inference engine (CLI, llama architecture, CPU).
+
+Not implemented yet: ComfyUI image/video generation, voice, `runllama pull`. Vulkan, multi-GPU, manual MoE expert offload and embeddings are wired through to llama.cpp but untested. macOS and Linux have never been built or tested.
 
 RunLlama is released under the [MIT License](LICENSE).

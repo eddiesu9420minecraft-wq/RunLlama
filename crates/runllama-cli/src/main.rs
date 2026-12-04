@@ -575,7 +575,7 @@ async fn main() {
     };
     let res: AnyResult<()> = match cli.cmd {
         Cmd::Run { model, launch, system } => cmd_run(&db, model, launch, system).await,
-        Cmd::Pull { .. } => not_implemented("pull", "v0.2.0-alpha"),
+        Cmd::Pull { .. } => not_implemented("pull", "v0.3.0-alpha; in the desktop app, use Explore and Downloads"),
         Cmd::List { json } => cmd_list(&db, json),
         Cmd::Remove { model, delete_file } => (|| -> AnyResult<()> {
             let m = runtime::resolve_model(&db, &model)?;
