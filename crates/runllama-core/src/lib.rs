@@ -10,6 +10,7 @@ pub mod backends;
 pub mod bench;
 pub mod chat;
 pub mod db;
+pub mod fileengine;
 pub mod gguf;
 pub mod hardware;
 pub mod models;
