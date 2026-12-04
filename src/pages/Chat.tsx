@@ -59,6 +59,20 @@ function StatsLine({ s }: { s: ChatStats & { model?: string } }) {
   );
 }
 
+/** Waits until `modelPath` is loaded with its vision projector; false if the load failed or something else got loaded. */
+async function waitForVision(modelPath: string): Promise<boolean> {
+  const started = Date.now();
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 500));
+    const st = await api.modelState().catch(() => null);
+    if (!st || st.phase === "failed") return false;
+    const reloaded = st.model_path === modelPath && st.params?.vision === "gpu";
+    if (st.phase === "ready" && reloaded) return !!(await api.serverInfo().catch(() => null))?.multimodal;
+    // The old instance (or a short idle gap) can still be reported right after the request.
+    if ((st.phase === "idle" || st.phase === "ready") && Date.now() - started > 15000) return false;
+  }
+}
+
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   const { t } = useStore();
   if (!text) return null;
@@ -80,7 +94,7 @@ function SamplingField(p: { label: string; value: number; step: number; onChange
 }
 
 export default function Chat() {
-  const { t, models, model, server, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor } = useStore();
+  const { t, models, model, server, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor } = useStore();
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -182,8 +196,20 @@ export default function Chat() {
     const text = input.trim();
     if ((!text && attachments.length === 0) || busy || !server) return;
     if (!server.multimodal && attachments.some((a) => a.kind === "image")) {
-      toast(t("chat_attach_no_vision"), "error");
-      return;
+      // The projector was left out to keep VRAM for the model: add it now.
+      if (server.params.vision === "defer" && server.params.mmproj_path) {
+        setBusy(true);
+        toast(t("chat_vision_loading"));
+        const ok = await loadModel({ ...server.params, vision: "gpu", api_key: null }) && await waitForVision(server.model_path);
+        setBusy(false);
+        if (!ok) {
+          toast(t("chat_vision_failed"), "error");
+          return;
+        }
+      } else {
+        toast(t("chat_attach_no_vision"), "error");
+        return;
+      }
     }
     let cid = convId;
     try {

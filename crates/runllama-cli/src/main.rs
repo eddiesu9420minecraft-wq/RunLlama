@@ -153,8 +153,9 @@ fn opt_f(v: Option<f64>, unit: &str) -> String {
     v.map(|x| format!("{x:.2} {unit}")).unwrap_or_else(|| "n/a".into())
 }
 
-fn params_for(model: &runllama_core::db::ModelRow, o: &LaunchOpts) -> LaunchParams {
-    LaunchParams {
+/// `defer_vision`: allow leaving the vision projector out when it would take VRAM the model needs.
+fn params_for(model: &runllama_core::db::ModelRow, o: &LaunchOpts, defer_vision: bool, exe: Option<&std::path::Path>) -> LaunchParams {
+    let mut p = LaunchParams {
         model_path: model.path.clone(),
         mmproj_path: model.mmproj_path.clone(),
         device: o.device.clone(),
@@ -166,7 +167,24 @@ fn params_for(model: &runllama_core::db::ModelRow, o: &LaunchOpts) -> LaunchPara
         flash_attn: o.flash_attn.clone(),
         extra_args: o.extra.clone(),
         ..Default::default()
+    };
+    if !defer_vision {
+        p.vision = "gpu".into();
+        return p;
     }
+    // Same rule as the app: leave the vision projector out when it would push
+    // model weights off the GPU. llama.cpp's own fit decides; estimate if it cannot.
+    if p.vision == "auto" && p.mmproj_path.is_some() && p.device != "cpu" {
+        if let Some(costs) = exe.and_then(|x| runllama_core::server::mmproj_costs_offload(x, &p)) {
+            p.vision = if costs { "defer" } else { "gpu" }.into();
+        }
+    }
+    let (free, total, ram) = runllama_core::advisor::memory_for_load(&Monitor::new().snapshot(None));
+    runllama_core::advisor::resolve_vision(&mut p, Some(model), free, total, ram);
+    if p.vision == "defer" {
+        eprintln!("Vision projector not loaded: it would take VRAM the model needs (text speed first).");
+    }
+    p
 }
 
 fn ensure_models(db: &Db) -> AnyResult<()> {
@@ -224,7 +242,7 @@ async fn cmd_run(db: &Db, model: String, o: LaunchOpts, system: Option<String>) 
     ensure_models(db)?;
     let m = runtime::resolve_model(db, &model)?;
     let mgr = ServerManager::new();
-    let info = launch(db, &mgr, params_for(&m, &o)).await?;
+    let info = launch(db, &mgr, params_for(&m, &o, true, runtime::server_exe(db).ok().as_deref())).await?;
     let mut messages = Vec::new();
     if let Some(s) = system {
         messages.push(json!({"role": "system", "content": s}));
@@ -295,7 +313,8 @@ async fn cmd_run(db: &Db, model: String, o: LaunchOpts, system: Option<String>) 
 async fn cmd_serve(db: &Db, model: String, o: LaunchOpts, host: String, port: u16, api_key: Option<String>) -> AnyResult<()> {
     ensure_models(db)?;
     let m = runtime::resolve_model(db, &model)?;
-    let mut p = params_for(&m, &o);
+    // API clients can send images at any time and there is no on-demand reload here.
+    let mut p = params_for(&m, &o, false, None);
     p.host = host;
     p.port = port;
     p.api_key = api_key;
@@ -352,7 +371,7 @@ async fn cmd_benchmark(
     ensure_models(db)?;
     let m = runtime::resolve_model(db, &model)?;
     let mgr = ServerManager::new();
-    let info = launch(db, &mgr, params_for(&m, &o)).await?;
+    let info = launch(db, &mgr, params_for(&m, &o, true, runtime::server_exe(db).ok().as_deref())).await?;
     let cfg = BenchConfig { runs, max_tokens, ..Default::default() };
     eprintln!("Running {} timed run(s), up to {} tokens each ...", cfg.runs, cfg.max_tokens);
     let cancel = Arc::new(Notify::new());

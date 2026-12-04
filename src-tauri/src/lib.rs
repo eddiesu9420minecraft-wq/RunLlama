@@ -26,6 +26,9 @@ struct AppState {
     monitor: Mutex<Option<Monitor>>,
     chat_cancel: Mutex<Option<Arc<Notify>>>,
     bench_cancel: Mutex<Option<Arc<Notify>>>,
+    /// Last vision placement decided by llama.cpp's fit, keyed by the settings
+    /// that affect it, so the command preview can show what a load will run.
+    vision_cache: Mutex<std::collections::HashMap<String, String>>,
 }
 
 type R<T> = Result<T, String>;
@@ -180,32 +183,62 @@ fn model_delete(state: State<'_, AppState>, path: String, delete_file: bool) -> 
     models::delete(&state.db, &path, delete_file).map_err(e)
 }
 
+fn memory_for_load(state: &AppState) -> (u64, u64, u64) {
+    let running_pid = state.server.info().map(|i| i.pid);
+    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(running_pid);
+    advisor::memory_for_load(&snap)
+}
+
+fn file_len(p: Option<&String>) -> u64 {
+    p.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
+}
+
 #[tauri::command(async)]
 fn advise(state: State<'_, AppState>, model_path: String, ctx: u32, kv_type: String) -> R<advisor::Advice> {
     let all = models::list(&state.db).map_err(e)?;
     let model = all.iter().find(|m| m.path == model_path).ok_or("unknown model")?;
-    let mmproj = model
-        .mmproj_path
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let running_pid = state.server.info().map(|i| i.pid);
-    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(running_pid);
-    let (mut free, total) = snap
-        .primary_gpu()
-        .map(|g| match (g.driver_total, g.driver_used) {
-            // Prefer the driver's own accounting: it is what llama.cpp will see.
-            (Some(total), Some(used)) => (total.saturating_sub(used), total),
-            _ => (g.dedicated_total.saturating_sub(g.dedicated_used.unwrap_or(0)), g.dedicated_total),
-        })
-        .unwrap_or((0, 0));
-    // Memory held by the currently loaded model is released before the next load.
-    if let Some(p) = &snap.process {
-        free = (free + p.gpu_dedicated.unwrap_or(0)).min(total);
-    }
-    let ram = snap.ram_available + snap.process.as_ref().map(|p| p.rss).unwrap_or(0);
+    let mmproj = file_len(model.mmproj_path.as_ref());
+    let (free, total, ram) = memory_for_load(&state);
     Ok(advisor::advise(model, mmproj, ctx, &kv_type, free, total, ram))
+}
+
+fn vision_key(p: &LaunchParams) -> String {
+    let mut k = p.clone();
+    k.vision = String::new();
+    k.api_key = None;
+    k.port = 0;
+    k.host = String::new();
+    k.extra_args = String::new();
+    serde_json::to_string(&k).unwrap_or_default()
+}
+
+/// Turns `vision = auto` into `gpu` or `defer`. `exact`: ask llama.cpp's own
+/// fit (two dry runs of `llama-fit-params`, a few seconds); otherwise reuse
+/// the last answer for the same settings, or estimate.
+fn resolve_vision(state: &AppState, mut p: LaunchParams, exe: Option<&Path>, exact: bool) -> LaunchParams {
+    if p.vision != "auto" {
+        return p;
+    }
+    if p.mmproj_path.is_none() || p.device == "cpu" {
+        p.vision = "gpu".into();
+        return p;
+    }
+    let key = vision_key(&p);
+    if exact {
+        if let Some(costs) = exe.and_then(|x| server::mmproj_costs_offload(x, &p)) {
+            p.vision = if costs { "defer" } else { "gpu" }.into();
+            state.vision_cache.lock().unwrap().insert(key, p.vision.clone());
+            return p;
+        }
+    } else if let Some(v) = state.vision_cache.lock().unwrap().get(&key) {
+        p.vision = v.clone();
+        return p;
+    }
+    // Fallback: estimate from file sizes and free VRAM.
+    let (free, total, ram) = memory_for_load(state);
+    let model = models::list(&state.db).ok().and_then(|all| all.into_iter().find(|m| m.path == p.model_path));
+    advisor::resolve_vision(&mut p, model.as_ref(), free, total, ram);
+    p
 }
 
 #[tauri::command(async)]
@@ -244,6 +277,7 @@ fn profile_save(state: State<'_, AppState>, mut params: LaunchParams) -> R<()> {
 fn command_preview(state: State<'_, AppState>, params: LaunchParams) -> R<String> {
     let exe = runtime::server_exe(&state.db).map_err(e)?;
     let port = if params.port == 0 { 0 } else { params.port };
+    let params = resolve_vision(&state, params, Some(&exe), false);
     let args = params.build_args(port).map_err(e)?;
     let mut line = server::command_line(&exe, &args);
     if params.port == 0 {
@@ -270,6 +304,14 @@ async fn server_start(state: State<'_, AppState>, params: LaunchParams) -> Resul
     // open in the user's browser could talk to the local model, so the app
     // always sets one (visible on the API page).
     let opts = LoadOptions { timeout: Duration::from_secs(1800), auto_api_key: true };
+    let params = if params.vision == "auto" && params.mmproj_path.is_some() {
+        let exe2 = exe.clone();
+        let st = state.inner();
+        // A few seconds of llama-fit-params; keep it off the async runtime.
+        tokio::task::block_in_place(|| resolve_vision(st, params, Some(&exe2), true))
+    } else {
+        resolve_vision(&state, params, Some(&exe), false)
+    };
     state.server.request_load(&exe, params, opts)?;
     Ok(state.server.state())
 }
@@ -652,6 +694,7 @@ pub fn run() {
         monitor: Mutex::new(None),
         chat_cancel: Mutex::new(None),
         bench_cancel: Mutex::new(None),
+        vision_cache: Mutex::new(Default::default()),
     };
 
     let app = tauri::Builder::default()

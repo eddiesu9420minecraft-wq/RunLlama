@@ -28,6 +28,17 @@ const RESERVED_FLAGS: &[&str] = &[
 pub struct LaunchParams {
     pub model_path: String,
     pub mmproj_path: Option<String>,
+    /// Where the vision projector (`mmproj_path`) goes:
+    /// - `auto`: on the GPU when model + projector + KV cache fit in free VRAM,
+    ///   otherwise deferred (see `defer`). Resolved by the app before loading;
+    ///   unresolved it behaves like `gpu`.
+    /// - `gpu`: always loaded with the model, on the GPU.
+    /// - `cpu`: always loaded, kept in system RAM (`--no-mmproj-offload`). Saves
+    ///   VRAM; image encoding is much slower.
+    /// - `defer`: not loaded now. The app reloads with `gpu` when an image is
+    ///   sent. Only set by the app; the projector's ~1 GiB of VRAM would
+    ///   otherwise push MoE expert weights to the CPU and slow every token.
+    pub vision: String,
     /// `auto`, `cpu`, or a comma separated device list such as `CUDA0` / `Vulkan0,Vulkan1`.
     pub device: String,
     /// `auto` (llama.cpp fits layers to free memory), `all`, or a number.
@@ -67,6 +78,7 @@ impl Default for LaunchParams {
         Self {
             model_path: String::new(),
             mmproj_path: None,
+            vision: "auto".into(),
             device: "auto".into(),
             gpu_layers: "auto".into(),
             ctx_size: 8192,
@@ -107,6 +119,9 @@ impl LaunchParams {
             if !Path::new(mm).is_file() {
                 return bad("mmproj file does not exist");
             }
+        }
+        if !matches!(self.vision.as_str(), "auto" | "gpu" | "cpu" | "defer") {
+            return bad("vision must be auto, gpu, cpu or defer");
         }
         if !(self.device == "auto"
             || self.device == "cpu"
@@ -167,7 +182,7 @@ impl LaunchParams {
             a.push(v);
         };
         push("-m", self.model_path.clone());
-        if let Some(mm) = &self.mmproj_path {
+        if let Some(mm) = self.mmproj_path.as_ref().filter(|_| self.vision != "defer") {
             push("--mmproj", mm.clone());
         }
         push("--host", self.host.clone());
@@ -209,6 +224,9 @@ impl LaunchParams {
         if self.cpu_moe {
             a.push("--cpu-moe".into());
         }
+        if self.mmproj_path.is_some() && self.vision == "cpu" {
+            a.push("--no-mmproj-offload".into());
+        }
         if self.mlock {
             a.push("--mlock".into());
         }
@@ -218,6 +236,86 @@ impl LaunchParams {
         a.extend(self.extra()?);
         Ok(a)
     }
+}
+
+/// Asks llama.cpp's own `llama-fit-params` (shipped next to llama-server)
+/// where the weights would go for these settings, with `target_mib` of VRAM
+/// kept free. Returns the fitted arguments it prints (e.g. `-c 16384 -ngl 41
+/// -ot ...`), or None when the tool is missing, fails or takes too long.
+pub fn fit_preview(server_exe: &Path, p: &LaunchParams, target_mib: u64) -> Option<String> {
+    let dir = server_exe.parent()?;
+    let tool = ["llama-fit-params.exe", "llama-fit-params"].iter().map(|n| dir.join(n)).find(|t| t.is_file())?;
+    let mut cmd = crate::quiet_command(&tool);
+    cmd.args(["-m", &p.model_path, "-c", &p.ctx_size.to_string(), "-fa", &p.flash_attn, "-ctk", &p.cache_type_k, "-ctv", &p.cache_type_v])
+        .args(["-b", &p.batch_size.to_string(), "-ub", &p.ubatch_size.to_string(), "-np", &p.parallel.to_string()])
+        .args(["--fit-target", &target_mib.to_string()]);
+    match p.device.as_str() {
+        "auto" => {}
+        "cpu" => {
+            cmd.args(["--device", "none"]);
+        }
+        d => {
+            cmd.args(["--device", d]);
+        }
+    }
+    if p.gpu_layers != "auto" {
+        cmd.args(["-ngl", &p.gpu_layers]);
+    }
+    if !p.tensor_split.is_empty() {
+        cmd.args(["-ts", &p.tensor_split]);
+    }
+    if let Some(g) = p.main_gpu {
+        cmd.args(["-mg", &g.to_string()]);
+    }
+    if p.n_cpu_moe > 0 {
+        cmd.args(["--n-cpu-moe", &p.n_cpu_moe.to_string()]);
+    }
+    if p.cpu_moe {
+        cmd.arg("--cpu-moe");
+    }
+    cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if started.elapsed() > Duration::from_secs(30) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(child.stdout.as_mut()?, &mut out).ok()?;
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).last().map(str::to_string)
+}
+
+/// Whether loading the vision projector would change where llama.cpp puts
+/// the model's weights.
+///
+/// Errs on the side of "yes": llama-fit-params (build 12125) budgets a larger
+/// compute buffer than llama-server itself (measured 509 vs 78 MiB for
+/// Qwen3.5-4B at -c 4096), so a model that would just fit together with its
+/// projector can be reported as not fitting. That only costs one reload when
+/// the first image is sent; the opposite mistake would slow every token. llama-server raises the free-memory target of its
+/// automatic fit by the projector's estimated worst-case use, so the same is
+/// done here: one fit with the normal target, one with the target raised by
+/// the projector, both run by llama.cpp itself. Some(true) = the projector
+/// costs offload; None = could not tell (tool missing or failed).
+pub fn mmproj_costs_offload(server_exe: &Path, p: &LaunchParams) -> Option<bool> {
+    let mm = p.mmproj_path.as_ref()?;
+    let mm_mib = std::fs::metadata(mm).ok()?.len() / (1024 * 1024);
+    // Measured: 641 MiB file -> 889 MiB estimate, 858 MiB file -> 1131 MiB.
+    let mm_need = mm_mib + 280;
+    let base = p.fit_target_mib.map(u64::from).unwrap_or(1024);
+    // One after the other: each run creates a CUDA context, which would change
+    // the free memory the other one sees.
+    let a = fit_preview(server_exe, p, base)?;
+    let b = fit_preview(server_exe, p, base + mm_need)?;
+    Some(a != b)
 }
 
 fn quote(arg: &str) -> String {
@@ -817,7 +915,7 @@ async fn run_load(inner: Arc<Inner>, job: LoadJob) {
             load_ms: None,
             n_ctx: None,
             offloaded_layers: None,
-            multimodal: params.mmproj_path.is_some(),
+            multimodal: params.mmproj_path.is_some() && params.vision != "defer",
             has_api_key: params.api_key.is_some(),
             started_at: crate::db::now(),
             params: sh.state.params.clone().unwrap_or_default(),
@@ -955,6 +1053,20 @@ mod tests {
         let i = a.iter().position(|x| x == "--host").unwrap();
         assert_eq!(a[i + 1], "127.0.0.1");
         assert!(a.windows(2).any(|w| w[0] == "-ngl" && w[1] == "auto"));
+    }
+
+    #[test]
+    fn vision_modes() {
+        let mut p = params();
+        p.mmproj_path = Some(p.model_path.clone());
+        let has = |p: &LaunchParams, f: &str| p.build_args(1).unwrap().iter().any(|x| x == f);
+        for (v, mm, cpu) in [("auto", true, false), ("gpu", true, false), ("cpu", true, true), ("defer", false, false)] {
+            p.vision = v.into();
+            assert_eq!(has(&p, "--mmproj"), mm, "{v}");
+            assert_eq!(has(&p, "--no-mmproj-offload"), cpu, "{v}");
+        }
+        p.vision = "x".into();
+        assert!(p.build_args(1).is_err());
     }
 
     #[test]

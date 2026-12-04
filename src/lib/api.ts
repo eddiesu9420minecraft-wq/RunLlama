@@ -38,7 +38,9 @@ export interface Advice {
 }
 
 export interface LaunchParams {
-  model_path: string; mmproj_path: string | null; device: string; gpu_layers: string; ctx_size: number;
+  model_path: string; mmproj_path: string | null;
+  /** auto | gpu | cpu; "defer" is set by the app when the projector is left out to keep VRAM for the model. */
+  vision: string; device: string; gpu_layers: string; ctx_size: number;
   batch_size: number; ubatch_size: number; threads: number; flash_attn: string; cache_type_k: string;
   cache_type_v: string; cpu_moe: boolean; n_cpu_moe: number; mlock: boolean; no_mmap: boolean;
   tensor_split: string; main_gpu: number | null; fit_target_mib: number | null; parallel: number;

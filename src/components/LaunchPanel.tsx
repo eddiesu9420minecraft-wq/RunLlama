@@ -6,7 +6,7 @@ import { useStore } from "../lib/store";
 
 /** Mirrors `LaunchParams::default()` in runllama-core. */
 const DEFAULTS: Omit<LaunchParams, "model_path" | "mmproj_path"> = {
-  device: "auto", gpu_layers: "auto", ctx_size: 8192, batch_size: 2048, ubatch_size: 512, threads: -1,
+  vision: "auto", device: "auto", gpu_layers: "auto", ctx_size: 8192, batch_size: 2048, ubatch_size: 512, threads: -1,
   flash_attn: "auto", cache_type_k: "f16", cache_type_v: "f16", cpu_moe: false, n_cpu_moe: 0, mlock: false,
   no_mmap: false, tensor_split: "", main_gpu: null, fit_target_mib: null, parallel: 1, host: "127.0.0.1",
   port: 0, extra_args: "",
@@ -185,6 +185,17 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
                 {mmprojs.map((m) => <option key={m.path} value={m.path}>{m.file_name}</option>)}
               </select>
             </div>
+            {p.mmproj_path && (
+              <div className="field">
+                <label>{t("lp_vision")}</label>
+                <select className="select" value={p.vision === "defer" ? "auto" : p.vision} onChange={(e) => set({ vision: e.target.value })}>
+                  <option value="auto">{t("lp_vision_auto")}</option>
+                  <option value="gpu">{t("lp_vision_gpu")}</option>
+                  <option value="cpu">{t("lp_vision_cpu")}</option>
+                </select>
+                <div className="hint">{t(p.vision === "cpu" ? "lp_vision_cpu_hint" : p.vision === "gpu" ? "lp_vision_gpu_hint" : "lp_vision_auto_hint")}</div>
+              </div>
+            )}
           </div>
 
           <h2>{t("lp_advanced")}</h2>
