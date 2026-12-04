@@ -27,19 +27,43 @@ const MAX_DOCX_XML_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     Image,
     Text,
+    /// Kept and shown as file information only: unsupported or damaged content.
+    File,
 }
 
-/// What the UI gets back for one file.
+/// A converted file in memory.
 #[derive(Debug, Clone, Serialize)]
 pub struct Loaded {
     pub name: String,
     pub kind: Kind,
-    /// `data:` URL for images, the text itself for text.
+    /// `data:` URL for images, the text itself for text, empty for `File`.
     pub data: String,
     /// What was detected, e.g. `webp→png`, `big5`, `pdf`, `docx`, `utf-8`.
     pub source: String,
     /// Text was longer than [`MAX_TEXT_CHARS`] and was cut.
     pub truncated: bool,
+}
+
+/// A file kept in the attachment store. Only this small record goes into the
+/// chat history; the original and the converted content stay on disk and are
+/// read when a message is sent or previewed.
+#[derive(Debug, Clone, Serialize)]
+pub struct Stored {
+    /// SHA-256 of the original bytes (hex). Also the file name in the store.
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+    /// Detected from the content, e.g. `image/png`, `application/pdf`, `text/plain`.
+    pub mime: String,
+    pub source: String,
+    pub truncated: bool,
+    /// Small PNG `data:` URL for images (longest side at most 320 px).
+    pub thumb: Option<String>,
+    /// Character count of the extracted text.
+    pub chars: Option<usize>,
+    /// Why the content could not be used (`File` only).
+    pub error: Option<String>,
 }
 
 /// Why a file was not attached. `code` is stable for the UI to translate.
@@ -291,6 +315,171 @@ fn tidy_lines(s: &str) -> String {
     out
 }
 
+
+// ---- attachment store -----------------------------------------------------
+
+const THUMB_PX: u32 = 320;
+
+pub fn store_dir() -> std::path::PathBuf {
+    crate::paths::data_dir().join("attachments")
+}
+
+/// Accepts only ids this module produced (64 hex characters), so an id can
+/// never point outside the store.
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let d = sha2::Sha256::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn mime_of(bytes: &[u8], kind: &Kind) -> &'static str {
+    match sniff(bytes) {
+        Sniff::Png => "image/png",
+        Sniff::Jpeg => "image/jpeg",
+        Sniff::Convert(image::ImageFormat::WebP, _) => "image/webp",
+        Sniff::Convert(image::ImageFormat::Gif, _) => "image/gif",
+        Sniff::Convert(image::ImageFormat::Bmp, _) => "image/bmp",
+        Sniff::Convert(_, _) => "image/tiff",
+        Sniff::Pdf => "application/pdf",
+        Sniff::Zip if *kind == Kind::Text => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Sniff::Zip => "application/zip",
+        Sniff::Other if *kind == Kind::Text => "text/plain",
+        Sniff::Other => "application/octet-stream",
+    }
+}
+
+fn thumbnail(png_or_jpeg: &[u8]) -> Option<String> {
+    let img = image::load_from_memory(png_or_jpeg).ok()?;
+    let img = if img.width() > THUMB_PX || img.height() > THUMB_PX { img.thumbnail(THUMB_PX, THUMB_PX) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(data_url("image/png", out.get_ref()))
+}
+
+fn write_once(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if path.is_file() {
+        return Ok(());
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Converts and stores a file. Unsupported or damaged content is stored as a
+/// `File` attachment that shows its information instead of failing.
+pub fn store_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<Stored, Refused> {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(refuse(name, "too_large", format!("{} bytes", bytes.len())));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| refuse(name, "read_failed", e.to_string()))?;
+    let id = sha256_hex(bytes);
+    let orig = dir.join(format!("{id}.orig"));
+    let payload_path = dir.join(format!("{id}.payload"));
+    let io = |e: std::io::Error| refuse(name, "read_failed", e.to_string());
+    write_once(&orig, bytes).map_err(io)?;
+
+    let base = |kind: Kind, source: String| Stored {
+        id: id.clone(),
+        name: name.to_string(),
+        mime: mime_of(bytes, &kind).to_string(),
+        kind,
+        size: bytes.len() as u64,
+        source,
+        truncated: false,
+        thumb: None,
+        chars: None,
+        error: None,
+    };
+    match load_bytes(name, bytes) {
+        Ok(l) => match l.kind {
+            Kind::Image => {
+                let b64 = l.data.split_once(',').map(|x| x.1).unwrap_or("");
+                let png = base64::engine::general_purpose::STANDARD.decode(b64).unwrap_or_default();
+                // Decoding the thumbnail also proves the image is intact;
+                // llama.cpp would otherwise fail on it mid-conversation.
+                let Some(thumb) = thumbnail(&png) else {
+                    let mut st = base(Kind::File, "decode_failed".into());
+                    st.error = Some("the image data is damaged or incomplete".into());
+                    return Ok(st);
+                };
+                write_once(&payload_path, l.data.as_bytes()).map_err(io)?;
+                let mut st = base(Kind::Image, l.source);
+                st.thumb = Some(thumb);
+                Ok(st)
+            }
+            Kind::Text => {
+                write_once(&payload_path, l.data.as_bytes()).map_err(io)?;
+                let mut st = base(Kind::Text, l.source);
+                st.truncated = l.truncated;
+                st.chars = Some(l.data.chars().count());
+                Ok(st)
+            }
+            Kind::File => Ok(base(Kind::File, l.source)),
+        },
+        Err(r) if r.code == "too_large" || r.code == "read_failed" => {
+            let _ = std::fs::remove_file(&orig);
+            Err(r)
+        }
+        Err(r) => {
+            let mut st = base(Kind::File, r.code.to_string());
+            st.error = Some(if r.detail.is_empty() { r.code.to_string() } else { r.detail });
+            Ok(st)
+        }
+    }
+}
+
+pub fn store_path(dir: &Path, path: &Path) -> Result<Stored, Refused> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let meta = std::fs::metadata(path).map_err(|e| refuse(&name, "read_failed", e.to_string()))?;
+    if !meta.is_file() {
+        return Err(refuse(&name, "not_a_file", ""));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(refuse(&name, "too_large", format!("{} bytes", meta.len())));
+    }
+    let bytes = std::fs::read(path).map_err(|e| refuse(&name, "read_failed", e.to_string()))?;
+    store_bytes(dir, &name, &bytes)
+}
+
+/// The converted content: a `data:` URL for images, the text for text files.
+pub fn payload(dir: &Path, id: &str) -> crate::Result<String> {
+    if !valid_id(id) {
+        return Err(crate::Error::Invalid("invalid attachment id".into()));
+    }
+    Ok(std::fs::read_to_string(dir.join(format!("{id}.payload")))?)
+}
+
+/// The original bytes, e.g. for the PDF page preview or "save as".
+pub fn original(dir: &Path, id: &str) -> crate::Result<Vec<u8>> {
+    if !valid_id(id) {
+        return Err(crate::Error::Invalid("invalid attachment id".into()));
+    }
+    Ok(std::fs::read(dir.join(format!("{id}.orig")))?)
+}
+
+/// Deletes stored files that no message refers to. Files younger than
+/// `min_age` are kept: they may belong to a message that is still being written.
+pub fn collect_garbage(dir: &Path, referenced: &std::collections::HashSet<String>, min_age: std::time::Duration) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+        if referenced.contains(stem) {
+            continue;
+        }
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_age);
+        if old && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +544,39 @@ mod tests {
         let l = l.unwrap();
         assert!(l.truncated);
         assert_eq!(l.data.chars().count(), MAX_TEXT_CHARS);
+    }
+
+    #[test]
+    fn store_roundtrip_and_damaged_files() {
+        let dir = std::env::temp_dir().join(format!("rl-att-{}", uuid::Uuid::new_v4().simple()));
+        let img = image::RgbImage::from_fn(1000, 500, |_, _| image::Rgb([10, 20, 30]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let st = store_bytes(&dir, "big.png", png.get_ref()).unwrap();
+        assert_eq!((st.kind.clone(), st.mime.as_str()), (Kind::Image, "image/png"));
+        let thumb = st.thumb.clone().unwrap();
+        let tb = base64::engine::general_purpose::STANDARD.decode(thumb.split_once(',').unwrap().1).unwrap();
+        let t = image::load_from_memory(&tb).unwrap();
+        assert_eq!((t.width(), t.height()), (320, 160));
+        assert!(payload(&dir, &st.id).unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(original(&dir, &st.id).unwrap(), *png.get_ref());
+
+        // A PNG cut in half: kept as file information, not an error.
+        let half = &png.get_ref()[..png.get_ref().len() / 2];
+        let broken = store_bytes(&dir, "broken.png", half);
+        let broken = broken.unwrap();
+        assert_eq!(broken.kind, Kind::File);
+        assert!(broken.error.is_some());
+
+        let exe = store_bytes(&dir, "x.exe", &[0x4D, 0x5A, 0, 0, 3, 0, 0, 0]).unwrap();
+        assert_eq!((exe.kind, exe.mime.as_str()), (Kind::File, "application/octet-stream"));
+
+        assert!(payload(&dir, "../../etc/passwd").is_err());
+        assert!(original(&dir, &"A".repeat(64)).is_err());
+
+        let keep: std::collections::HashSet<String> = [st.id.clone()].into();
+        assert_eq!(collect_garbage(&dir, &keep, std::time::Duration::ZERO), 2); // broken.orig and x.exe.orig; neither has a payload
+        assert!(payload(&dir, &st.id).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -42,7 +42,7 @@ export default function LogDrawer() {
       <aside className="drawer wide">
         <div className="drawer-head">
           <h3>{t("log_title")}</h3>
-          <button className="btn ghost icon" title={t("copy")} onClick={() => { void navigator.clipboard.writeText(lines.join("\n")); toast(t("copied")); }}><Copy size={15} /></button>
+          <button className="btn ghost icon" title={t("copy")} onClick={() => { void api.clipboardWriteText(lines.join("\n")); toast(t("copied")); }}><Copy size={15} /></button>
           <button className="btn ghost icon" title={t("close")} onClick={() => setLogOpen(false)}><X size={16} /></button>
         </div>
         {server && <div className="codeblock" style={{ margin: "12px 18px 0", borderRadius: 9 }}>{server.command_line}</div>}

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  ArrowUp, ChevronRight, Copy, FileText, Paperclip, Pencil, Plus, RefreshCw, ScrollText, SlidersHorizontal, Square, Trash2, X,
+  ArrowUp, ChevronRight, Copy, Download, Eye, FileDown, FileQuestion, FileText, MousePointerSquareDashed, Paperclip, Pencil,
+  Plus, RefreshCw, Replace, ScrollText, SlidersHorizontal, Square, Trash2, X,
 } from "lucide-react";
+import { attachmentData, copyImage, fileNote, saveAttachment } from "../lib/attachments";
+import { confirmDialog, openMenu, openPreview, promptDialog, type MenuEntry } from "../lib/overlay";
 import { api, errText, type AttachResult, type Attachment, type ChatStats, type Conversation, type Message, type Sampling } from "../lib/api";
 import { dirName, int, ms, num, pct } from "../lib/format";
 import LoadStatus from "../components/LoadStatus";
@@ -18,7 +21,8 @@ const ATTACH_EXT = [
   "lua", "r", "m", "sql", "html", "htm", "css", "scss", "vue", "svelte", "yaml", "yml", "toml", "xml", "sh", "bash", "ps1", "bat", "cmd",
 ];
 
-function toApiMessages(systemPrompt: string, msgs: Message[]): unknown[] {
+// Attachment contents are read from the store only here, when a request is built.
+async function toApiMessages(systemPrompt: string, msgs: Message[]): Promise<unknown[]> {
   const out: unknown[] = [];
   if (systemPrompt.trim()) out.push({ role: "system", content: systemPrompt });
   for (const m of msgs) {
@@ -26,12 +30,15 @@ function toApiMessages(systemPrompt: string, msgs: Message[]): unknown[] {
       out.push({ role: "assistant", content: splitThink(m.content, m.reasoning).content });
       continue;
     }
-    const texts = m.attachments.filter((a) => a.kind === "text");
-    const images = m.attachments.filter((a) => a.kind === "image");
     let text = m.content;
-    for (const f of texts) text += `\n\n[${f.name}]\n\`\`\`\n${f.data}\n\`\`\``;
+    const images: string[] = [];
+    for (const a of m.attachments) {
+      if (a.kind === "image") images.push(await attachmentData(a));
+      else if (a.kind === "text") text += `\n\n[${a.name}]\n\`\`\`\n${await attachmentData(a)}\n\`\`\``;
+      else text += `\n\n${fileNote(a)}`;
+    }
     if (images.length === 0) out.push({ role: "user", content: text });
-    else out.push({ role: "user", content: [{ type: "text", text }, ...images.map((i) => ({ type: "image_url", image_url: { url: i.data } }))] });
+    else out.push({ role: "user", content: [{ type: "text", text }, ...images.map((url) => ({ type: "image_url", image_url: { url } }))] });
   }
   return out;
 }
@@ -91,6 +98,8 @@ export default function Chat() {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [dropping, setDropping] = useState(false);
+  /** Index of a composer attachment being replaced by "choose another". */
+  const replaceAt = useRef<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
   const llms = useMemo(() => models.filter((m) => !m.is_mmproj), [models]);
@@ -141,7 +150,7 @@ export default function Chat() {
     setLive({ content: "", reasoning: "" });
     stick.current = true;
     try {
-      const reply = await api.chatSend(toApiMessages(sys, history), samp, (ev) => {
+      const reply = await api.chatSend(await toApiMessages(sys, history), samp, (ev) => {
         if (ev.type === "content") liveRef.current.content += ev.text;
         else liveRef.current.reasoning += ev.text;
         // One state update per frame, however many tokens arrived.
@@ -221,7 +230,7 @@ export default function Chat() {
   };
 
   const removeConv = async (id: string) => {
-    if (!window.confirm(t("chat_delete_confirm"))) return;
+    if (!(await confirmDialog(t("chat_delete_confirm"), convs.find((c) => c.id === id)?.title, { okLabel: t("menu_delete"), danger: true }))) return;
     await api.convDelete(id);
     if (id === convId) await openConv(null);
     await refreshConvs();
@@ -240,9 +249,19 @@ export default function Chat() {
     for (const x of r.loaded) {
       const conv = x.source.match(/^(\w+)→png$/);
       if (conv) toast(t("chat_attach_converted", { name: x.name, from: conv[1].toUpperCase() }));
-      if (x.truncated) toast(t("chat_attach_truncated", { name: x.name, n: x.data.length }), "error");
+      if (x.truncated) toast(t("chat_attach_truncated", { name: x.name, n: x.chars ?? 0 }), "error");
+      if (x.kind === "file") toast(t("chat_attach_file_only", { name: x.name }));
     }
-    if (r.loaded.length) setAttachments((a) => [...a, ...r.loaded.map((x) => ({ kind: x.kind, name: x.name, data: x.data }))]);
+    const items: Attachment[] = r.loaded.map((x) => ({
+      kind: x.kind, name: x.name, id: x.id, size: x.size, mime: x.mime, source: x.source,
+      truncated: x.truncated, thumb: x.thumb, chars: x.chars, error: x.error,
+    }));
+    if (items.length) {
+      const at = replaceAt.current;
+      replaceAt.current = null;
+      if (at != null) setAttachments((a) => [...a.slice(0, at), ...items, ...a.slice(at + 1)]);
+      else setAttachments((a) => [...a, ...items]);
+    }
   }, [t, toast]);
 
   const attachPaths = useCallback(async (paths: string[]) => {
@@ -254,11 +273,100 @@ export default function Chat() {
     }
   }, [addResult, toast]);
 
-  const pickFiles = async () => {
-    const picked = await open({ multiple: true, filters: [{ name: t("chat_attach"), extensions: ATTACH_EXT }, { name: "*", extensions: ["*"] }] });
+  const pickFiles = async (replace: number | null = null) => {
+    const picked = await open({ multiple: replace == null, filters: [{ name: t("chat_attach"), extensions: ATTACH_EXT }, { name: "*", extensions: ["*"] }] });
     if (!picked) return;
+    replaceAt.current = replace;
     await attachPaths(Array.isArray(picked) ? picked : [picked]);
+    replaceAt.current = null;
   };
+
+  const report = (p: Promise<unknown>, ok?: string) => p.then((v) => { if (ok && v !== null) toast(typeof v === "string" ? `${ok}: ${v}` : ok); }, (e) => toast(errText(e), "error"));
+
+  /** Menu for an attachment; `index` is set for composer attachments (remove / replace). */
+  const attachmentMenu = (a: Attachment, index: number | null): MenuEntry[] => {
+    const remove = index == null ? undefined : () => setAttachments((x) => x.filter((_, j) => j !== index));
+    const replace = index == null ? undefined : () => void pickFiles(index);
+    return [
+      { label: t("menu_preview"), icon: <Eye size={14} />, action: () => openPreview({ attachment: a, onRemove: remove, onReplace: replace }) },
+      ...(a.kind === "image" ? [{ label: t("menu_copy_image"), icon: <Copy size={14} />, action: () => void report(copyImage(a), t("copied")) }] : []),
+      { label: a.kind === "image" ? t("menu_save_image") : t("menu_save_as"), icon: <Download size={14} />, action: () => void report(saveAttachment(a), t("saved")) },
+      ...(index == null ? [] : ["sep" as const,
+        { label: t("menu_reselect"), icon: <Replace size={14} />, action: replace! },
+        { label: t("menu_remove"), icon: <Trash2 size={14} />, danger: true, action: remove! }]),
+    ];
+  };
+
+  // A plain render function (not a component) so chips are not remounted on every keystroke.
+  const renderChip = (a: Attachment, index: number | null, key: string | number) => {
+    const preview = () => openPreview({ attachment: a, onRemove: index == null ? undefined : () => setAttachments((x) => x.filter((_, j) => j !== index)), onReplace: index == null ? undefined : () => void pickFiles(index) });
+    return (
+      <span key={key} className={"chip clickable" + (a.kind === "file" ? " file-only" : "")} tabIndex={0} role="button" title={a.name}
+        onClick={preview} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); preview(); } }}
+        onContextMenu={(e) => openMenu(e, attachmentMenu(a, index))}>
+        {a.kind === "image" ? <img src={a.thumb ?? a.data} alt="" /> : a.kind === "file" ? <FileQuestion size={13} /> : <FileText size={13} />}
+        <span className="ellipsis">{a.name}</span>
+        {index != null && <button className="btn ghost sm icon" style={{ width: 18, height: 18 }} title={t("menu_remove")}
+          onClick={(e) => { e.stopPropagation(); setAttachments((x) => x.filter((_, j) => j !== index)); }}><X size={12} /></button>}
+      </span>
+    );
+  };
+
+  /** Copy / select all / regenerate on a message. */
+  const messageMenu = (e: React.MouseEvent<HTMLElement>, full: string, canRegenerate: boolean) => {
+    const box = e.currentTarget;
+    const sel = window.getSelection();
+    const selected = sel && !sel.isCollapsed && box.contains(sel.anchorNode) ? sel.toString() : "";
+    openMenu(e, [
+      { label: t("menu_copy"), icon: <Copy size={14} />, hint: "Ctrl+C", disabled: !selected, action: () => void report(api.clipboardWriteText(selected), t("copied")) },
+      { label: t("menu_copy_message"), icon: <Copy size={14} />, action: () => void report(api.clipboardWriteText(full), t("copied")) },
+      { label: t("menu_select_all"), icon: <MousePointerSquareDashed size={14} />, hint: "Ctrl+A", action: () => {
+        const r = document.createRange();
+        r.selectNodeContents(box);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(r);
+      } },
+      ...(canRegenerate ? ["sep" as const, { label: t("menu_regenerate"), icon: <RefreshCw size={14} />, disabled: busy || !server, action: () => void regenerate() }] : []),
+    ]);
+  };
+
+  const exportConv = async (c: Conversation, format: "md" | "json") => {
+    const msgs = c.id === convId ? messages : await api.convMessages(c.id);
+    const safe = c.title.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "conversation";
+    const dest = await save({ defaultPath: `${safe}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+    if (!dest) return;
+    const meta = (a: Attachment) => ({ kind: a.kind, name: a.name, size: a.size, mime: a.mime, sha256: a.id });
+    let out: string;
+    if (format === "json") {
+      out = JSON.stringify({
+        title: c.title, created_at: c.created_at, system_prompt: c.system_prompt,
+        messages: msgs.map((m) => ({ role: m.role, content: splitThink(m.content, m.reasoning).content, reasoning: splitThink(m.content, m.reasoning).reasoning || undefined, attachments: m.attachments.map(meta), stats: m.stats, created_at: m.created_at })),
+      }, null, 2);
+    } else {
+      const parts = [`# ${c.title}`, ""];
+      if (c.system_prompt) parts.push(`> System: ${c.system_prompt}`, "");
+      for (const m of msgs) {
+        const v = splitThink(m.content, m.reasoning);
+        parts.push(`## ${m.role === "user" ? "User" : "Assistant"}`, "");
+        if (m.attachments.length) parts.push(m.attachments.map((a) => `- 📎 ${a.name}`).join("\n"), "");
+        parts.push(v.content, "");
+      }
+      out = parts.join("\n");
+    }
+    await api.saveTextFile(dest, out);
+    toast(`${t("conv_exported")}: ${dest}`);
+  };
+
+  const convMenu = (e: React.MouseEvent<HTMLElement>, c: Conversation) => openMenu(e, [
+    { label: t("menu_rename"), icon: <Pencil size={14} />, action: async () => {
+      const title = await promptDialog(t("conv_rename_title"), c.title);
+      if (title?.trim()) { await api.convUpdate(c.id, { title: title.trim() }); await refreshConvs(); }
+    } },
+    { label: t("menu_export_md"), icon: <FileDown size={14} />, action: () => void report(exportConv(c, "md")) },
+    { label: t("menu_export_json"), icon: <FileDown size={14} />, action: () => void report(exportConv(c, "json")) },
+    "sep",
+    { label: t("menu_delete"), icon: <Trash2 size={14} />, danger: true, disabled: busy && c.id === convId, action: () => void removeConv(c.id) },
+  ]);
 
   // Tauri handles OS file drops itself (the page never sees an HTML5 drop), so listen to its event.
   useEffect(() => {
@@ -305,7 +413,8 @@ export default function Chat() {
         <div className="conv-items">
           {convs.length === 0 && <div className="faint small" style={{ padding: "6px 10px" }}>{t("chat_no_history")}</div>}
           {convs.map((c) => (
-            <div key={c.id} className={"conv-item" + (c.id === convId ? " active" : "")} onClick={() => !busy && void openConv(c.id)}>
+            <div key={c.id} className={"conv-item" + (c.id === convId ? " active" : "")} tabIndex={0} onClick={() => !busy && void openConv(c.id)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !busy) void openConv(c.id); }} onContextMenu={(e) => convMenu(e, c)}>
               <span className="title" title={c.title}>{c.title}</span>
               <button className="btn ghost sm icon" title={t("delete")} onClick={(e) => { e.stopPropagation(); void removeConv(c.id); }}><Trash2 size={13} /></button>
             </div>
@@ -347,11 +456,15 @@ export default function Chat() {
                   {messages.map((m) => {
                     if (m.role === "user") {
                       const images = m.attachments.filter((a) => a.kind === "image");
-                      const files = m.attachments.filter((a) => a.kind === "text");
+                      const files = m.attachments.filter((a) => a.kind !== "image");
                       return (
                         <div className="msg user" key={m.id}>
-                          {images.length > 0 && <div className="msg-images">{images.map((a, i) => <img key={i} src={a.data} alt={a.name} />)}</div>}
-                          {files.length > 0 && <div className="attach-chips">{files.map((a, i) => <span className="chip" key={i}><FileText size={13} /><span className="ellipsis">{a.name}</span></span>)}</div>}
+                          {images.length > 0 && <div className="msg-images">{images.map((a, i) => (
+                            <img key={i} src={a.thumb ?? a.data} alt={a.name} title={a.name} tabIndex={0} loading="lazy"
+                              onClick={() => openPreview({ attachment: a })} onKeyDown={(e) => { if (e.key === "Enter") openPreview({ attachment: a }); }}
+                              onContextMenu={(e) => openMenu(e, attachmentMenu(a, null))} />
+                          ))}</div>}
+                          {files.length > 0 && <div className="attach-chips">{files.map((a, i) => renderChip(a, null, i))}</div>}
                           {editing?.id === m.id ? (
                             <div style={{ width: "86%" }}>
                               <textarea className="textarea" rows={3} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} autoFocus />
@@ -362,9 +475,9 @@ export default function Chat() {
                             </div>
                           ) : (
                             <>
-                              {m.content && <div className="bubble selectable">{m.content}</div>}
+                              {m.content && <div className="bubble selectable" onContextMenu={(e) => messageMenu(e, m.content, false)}>{m.content}</div>}
                               <div className="actions">
-                                <button className="btn ghost sm icon" title={t("copy")} onClick={() => { void navigator.clipboard.writeText(m.content); toast(t("copied")); }}><Copy size={13} /></button>
+                                <button className="btn ghost sm icon" title={t("copy")} onClick={() => void report(api.clipboardWriteText(m.content), t("copied"))}><Copy size={13} /></button>
                                 <button className="btn ghost sm icon" title={t("chat_edit")} disabled={busy} onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil size={13} /></button>
                               </div>
                             </>
@@ -376,10 +489,10 @@ export default function Chat() {
                     return (
                       <div className="msg assistant" key={m.id}>
                         <Reasoning text={v.reasoning} live={false} />
-                        <Markdown text={v.content} />
+                        <div onContextMenu={(e) => messageMenu(e, v.content, m.id === lastAssistantId)}><Markdown text={v.content} /></div>
                         {m.stats && <StatsLine s={m.stats} />}
                         <div className="actions">
-                          <button className="btn ghost sm icon" title={t("copy")} onClick={() => { void navigator.clipboard.writeText(v.content); toast(t("copied")); }}><Copy size={13} /></button>
+                          <button className="btn ghost sm icon" title={t("copy")} onClick={() => void report(api.clipboardWriteText(v.content), t("copied"))}><Copy size={13} /></button>
                           {m.id === lastAssistantId && <button className="btn ghost sm icon" title={t("chat_regen")} disabled={busy || !server} onClick={() => void regenerate()}><RefreshCw size={13} /></button>}
                         </div>
                       </div>
@@ -400,16 +513,10 @@ export default function Chat() {
                 {dropping && <div className="drop-hint">{t("chat_attach_drop")}</div>}
                 {attachments.length > 0 && (
                   <div className="attach-chips">
-                    {attachments.map((a, i) => (
-                      <span className="chip" key={i}>
-                        {a.kind === "image" ? <img src={a.data} alt="" /> : <FileText size={13} />}
-                        <span className="ellipsis">{a.name}</span>
-                        <button className="btn ghost sm icon" style={{ width: 18, height: 18 }} onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}><X size={12} /></button>
-                      </span>
-                    ))}
+                    {attachments.map((a, i) => renderChip(a, i, (a.id ?? a.name) + i))}
                   </div>
                 )}
-                <textarea ref={textarea} rows={1} value={input} onPaste={(e) => void onPaste(e)} placeholder={server ? t("chat_placeholder") : switching ? t("chat_model_loading") : t("chat_select_model")}
+                <textarea ref={textarea} rows={1} value={input} spellCheck={false} onPaste={(e) => void onPaste(e)} placeholder={server ? t("chat_placeholder") : switching ? t("chat_model_loading") : t("chat_select_model")}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

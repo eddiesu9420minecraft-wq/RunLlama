@@ -7,6 +7,14 @@ export function bytes(n: number | null | undefined, digits = 1): string {
   return `${Math.round(n / MIB)} MB`;
 }
 
+/** File sizes: B / KB / MB / GB, so small attachments do not read "0 MB". */
+export function fileSize(n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (n < 1024) return `${n} B`;
+  if (n < MIB) return `${(n / 1024).toFixed(1)} KB`;
+  return n < GIB ? `${(n / MIB).toFixed(1)} MB` : bytes(n, 2);
+}
+
 export function num(n: number | null | undefined, digits = 1, unit = ""): string {
   if (n == null || Number.isNaN(n)) return "—";
   return `${n.toFixed(digits)}${unit ? " " + unit : ""}`;

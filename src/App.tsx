@@ -17,6 +17,7 @@ import { useElapsed } from "./components/LoadStatus";
 import LoadFailure from "./components/LoadFailure";
 import LogDrawer from "./components/LogDrawer";
 import Logo from "./components/Logo";
+import OverlayHost from "./components/OverlayHost";
 
 // The chat page pulls in the Markdown / KaTeX / highlight.js stack.
 const Chat = lazy(() => import("./pages/Chat"));
@@ -115,7 +116,8 @@ export default function App() {
       {launchFor && <LaunchPanel modelPath={launchFor} />}
       {load.failure && <LoadFailure />}
       {logOpen && <LogDrawer />}
-      <div className="toasts">
+      <OverlayHost />
+      <div className="toasts" role="status" aria-live="polite">
         {toasts.map((x) => <div key={x.id} className={"toast " + x.kind}>{x.msg}</div>)}
       </div>
     </div>

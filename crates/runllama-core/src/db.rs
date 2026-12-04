@@ -347,6 +347,24 @@ impl Db {
         Ok(())
     }
 
+    /// Ids of stored attachment files that some message still refers to.
+    pub fn attachment_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT attachments_json FROM messages WHERE attachments_json <> '[]'")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        let mut ids = std::collections::HashSet::new();
+        for json in rows.flatten() {
+            if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&json) {
+                for it in items {
+                    if let Some(id) = it.get("id").and_then(|v| v.as_str()) {
+                        ids.insert(id.to_string());
+                    }
+                }
+            }
+        }
+        Ok(ids)
+    }
+
     pub fn messages(&self, conv_id: &str) -> Result<Vec<Message>> {
         let c = self.c();
         let mut st = c.prepare(

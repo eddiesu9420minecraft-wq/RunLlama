@@ -8,7 +8,7 @@ use runllama_core::db::{BenchmarkRow, Conversation, Db, Message, ModelRow};
 use runllama_core::hardware::{Monitor, Snapshot};
 use runllama_core::models::{self, ScanReport};
 use runllama_core::server::{self, LaunchFailure, LaunchParams, LoadOptions, ModelManager, ModelState, ServerInfo};
-use runllama_core::{advisor, paths, runtime};
+use runllama_core::{advisor, attach, paths, runtime};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,16 @@ type R<T> = Result<T, String>;
 
 fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
+}
+
+/// Pages the window may show: the bundled app (production) or the Vite dev server.
+fn is_app_url(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => matches!(url.host_str(), Some("tauri.localhost")) || (cfg!(debug_assertions) && url.host_str() == Some("localhost")),
+        "about" => url.as_str() == "about:blank",
+        _ => false,
+    }
 }
 
 fn pid_file() -> PathBuf {
@@ -448,17 +458,19 @@ fn bench_delete(state: State<'_, AppState>, id: i64) -> R<()> {
 
 #[derive(Serialize)]
 struct AttachResult {
-    loaded: Vec<runllama_core::attach::Loaded>,
-    refused: Vec<runllama_core::attach::Refused>,
+    loaded: Vec<attach::Stored>,
+    refused: Vec<attach::Refused>,
 }
 
-/// Reads files picked or dropped in Chat. Content decides the type, not the extension.
+/// Reads files picked or dropped in Chat into the attachment store. The
+/// content decides the type, not the extension. Nothing in a file is executed.
 #[tauri::command(async)]
 async fn attachments_read(paths: Vec<String>) -> R<AttachResult> {
     tokio::task::spawn_blocking(move || {
+        let dir = attach::store_dir();
         let mut out = AttachResult { loaded: vec![], refused: vec![] };
         for p in paths {
-            match runllama_core::attach::load_path(Path::new(&p)) {
+            match attach::store_path(&dir, Path::new(&p)) {
                 Ok(l) => out.loaded.push(l),
                 Err(r) => out.refused.push(r),
             }
@@ -484,12 +496,95 @@ async fn attachment_bytes(request: tauri::ipc::Request<'_>) -> R<AttachResult> {
         .map(percent_decode)
         .unwrap_or_else(|| "clipboard".into());
     let bytes = bytes.clone();
-    tokio::task::spawn_blocking(move || match runllama_core::attach::load_bytes(&name, &bytes) {
+    tokio::task::spawn_blocking(move || match attach::store_bytes(&attach::store_dir(), &name, &bytes) {
         Ok(l) => AttachResult { loaded: vec![l], refused: vec![] },
         Err(r) => AttachResult { loaded: vec![], refused: vec![r] },
     })
     .await
     .map_err(e)
+}
+
+/// Converted content of a stored attachment (image `data:` URL or text), read
+/// only when a message is sent or previewed.
+#[tauri::command(async)]
+fn attachment_payload(id: String) -> R<String> {
+    attach::payload(&attach::store_dir(), &id).map_err(e)
+}
+
+/// Original bytes of a stored attachment, returned as a binary IPC response.
+#[tauri::command(async)]
+fn attachment_original(id: String) -> R<tauri::ipc::Response> {
+    attach::original(&attach::store_dir(), &id).map(tauri::ipc::Response::new).map_err(e)
+}
+
+/// Writes a stored attachment (or an inline `data:` URL from older messages)
+/// to a path the user chose in the save dialog.
+#[tauri::command(async)]
+fn attachment_save(id: Option<String>, data_url: Option<String>, dest: String) -> R<()> {
+    let bytes = match (id, data_url) {
+        (Some(id), _) => attach::original(&attach::store_dir(), &id).map_err(e)?,
+        (None, Some(d)) => decode_data_url(&d)?,
+        _ => return Err("nothing to save".into()),
+    };
+    std::fs::write(&dest, bytes).map_err(e)
+}
+
+fn decode_data_url(d: &str) -> R<Vec<u8>> {
+    use base64::Engine;
+    let (head, b64) = d.split_once(',').ok_or("not a data URL")?;
+    if !head.starts_with("data:") || !head.ends_with(";base64") {
+        return Err("not a base64 data URL".into());
+    }
+    base64::engine::general_purpose::STANDARD.decode(b64).map_err(e)
+}
+
+#[tauri::command]
+fn clipboard_read_text(app: tauri::AppHandle) -> R<String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().read_text().map_err(e)
+}
+
+#[tauri::command]
+fn clipboard_write_text(app: tauri::AppHandle, text: String) -> R<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().write_text(text).map_err(e)
+}
+
+/// Puts an image on the clipboard: a stored attachment, or an inline `data:` URL.
+#[tauri::command(async)]
+fn clipboard_write_image(app: tauri::AppHandle, id: Option<String>, data_url: Option<String>) -> R<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let url = match (id, data_url) {
+        (Some(id), _) => attach::payload(&attach::store_dir(), &id).map_err(e)?,
+        (None, Some(d)) => d,
+        _ => return Err("no image".into()),
+    };
+    let png = decode_data_url(&url)?;
+    let img = tauri::image::Image::from_bytes(&png).map_err(e)?;
+    app.clipboard().write_image(&img).map_err(e)
+}
+
+/// Shows a model file in the system file manager. Only files RunLlama indexed.
+#[tauri::command]
+fn reveal_path(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let known = state.db.models().map_err(e)?.iter().any(|m| m.path == path);
+    if !known || !Path::new(&path).exists() {
+        return Err("not an indexed model file".into());
+    }
+    app.opener().reveal_item_in_dir(&path).map_err(e)
+}
+
+/// Opens an http(s) link from a chat message in the default browser, after
+/// the user confirmed it in RunLlama's own dialog.
+#[tauri::command]
+fn open_external(app: tauri::AppHandle, url: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let ok = url.starts_with("https://") || url.starts_with("http://");
+    if !ok || url.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("only http and https links can be opened".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(e)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -569,6 +664,8 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(|app| {
             let window_config = app
@@ -578,8 +675,19 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or("missing window configuration")?;
+            // The window is an application, not a browser: no browser shortcuts
+            // (print, find, reload, view source, DevTools), no autofill, no
+            // downloads UI, and no navigation away from the app's own pages
+            // (which would also show the browser's error page when offline).
+            // Editing keys (copy, paste, cut, undo, select all) and IME input
+            // are not affected by these settings.
             #[allow(unused_mut)]
-            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?
+                .browser_accelerator_keys(false)
+                .zoom_hotkeys_enabled(false)
+                .general_autofill_enabled(false)
+                .on_navigation(|url| is_app_url(url))
+                .on_download(|_, _| false);
             #[cfg(all(feature = "automation", windows))]
             if let Ok(port) = std::env::var("RUNLLAMA_CDP_PORT") {
                 if port.parse::<u16>().is_ok() {
@@ -602,6 +710,15 @@ pub fn run() {
                     });
                 }
             }
+
+            // Stored attachment files that no message refers to any more
+            // (deleted conversations, attachments removed before sending).
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Ok(ids) = h.state::<AppState>().db.attachment_ids() {
+                    attach::collect_garbage(&attach::store_dir(), &ids, Duration::from_secs(24 * 3600));
+                }
+            });
 
             let server = app.state::<AppState>().server.clone();
 
@@ -677,6 +794,14 @@ pub fn run() {
             save_text_file,
             attachments_read,
             attachment_bytes,
+            attachment_payload,
+            attachment_original,
+            attachment_save,
+            clipboard_read_text,
+            clipboard_write_text,
+            clipboard_write_image,
+            reveal_path,
+            open_external,
         ])
         .build(tauri::generate_context!())
         .expect("error while building RunLlama");

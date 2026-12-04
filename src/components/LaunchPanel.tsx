@@ -232,7 +232,7 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
             <div style={{ position: "relative" }}>
               <div className="codeblock" style={{ paddingRight: 40 }}>{command}</div>
               <button className="btn ghost sm icon" style={{ position: "absolute", top: 6, right: 6 }} title={t("copy")}
-                onClick={() => { void navigator.clipboard.writeText(command); toast(t("copied")); }}><Copy size={14} /></button>
+                onClick={() => { void api.clipboardWriteText(command); toast(t("copied")); }}><Copy size={14} /></button>
             </div>
           )}
         </div>

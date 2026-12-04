@@ -73,8 +73,20 @@ export interface ChatStats {
 export type ChatEvent = { type: "content"; text: string } | { type: "reasoning"; text: string };
 export interface ChatReply { content: string; reasoning: string; stats: ChatStats; cancelled: boolean }
 
-export interface Attachment { kind: "image" | "text"; name: string; data: string }
-export interface AttachLoaded { name: string; kind: "image" | "text"; data: string; source: string; truncated: boolean }
+/**
+ * A chat attachment. New attachments live in the backend store (`id`) and only
+ * this record is saved with the message; `data` holds the content inline for
+ * messages written before the store existed.
+ */
+export interface Attachment {
+  kind: "image" | "text" | "file"; name: string; data?: string;
+  id?: string; size?: number; mime?: string; source?: string; truncated?: boolean;
+  thumb?: string | null; chars?: number | null; error?: string | null;
+}
+export interface AttachLoaded {
+  id: string; name: string; kind: "image" | "text" | "file"; size: number; mime: string; source: string;
+  truncated: boolean; thumb: string | null; chars: number | null; error: string | null;
+}
 export interface AttachRefused { name: string; code: string; detail: string }
 export interface AttachResult { loaded: AttachLoaded[]; refused: AttachRefused[] }
 export interface Conversation { id: string; title: string; model_path: string | null; system_prompt: string; created_at: string; updated_at: string }
@@ -113,6 +125,15 @@ export const api = {
   attachmentsRead: (paths: string[]) => invoke<AttachResult>("attachments_read", { paths }),
   attachmentBytes: (name: string, bytes: Uint8Array) =>
     invoke<AttachResult>("attachment_bytes", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
+  attachmentPayload: (id: string) => invoke<string>("attachment_payload", { id }),
+  attachmentOriginal: (id: string) => invoke<ArrayBuffer>("attachment_original", { id }),
+  attachmentSave: (dest: string, src: { id?: string; dataUrl?: string }) => invoke<void>("attachment_save", { dest, id: src.id ?? null, dataUrl: src.dataUrl ?? null }),
+  clipboardReadText: () => invoke<string>("clipboard_read_text"),
+  clipboardWriteText: (text: string) => invoke<void>("clipboard_write_text", { text }),
+  clipboardWriteImage: (src: { id?: string; dataUrl?: string }) => invoke<void>("clipboard_write_image", { id: src.id ?? null, dataUrl: src.dataUrl ?? null }),
+  revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  openExternal: (url: string) => invoke<void>("open_external", { url }),
+  saveTextFile: (path: string, content: string) => invoke<void>("save_text_file", { path, content }),
   modelDirs: () => invoke<string[]>("model_dirs"),
   modelDirAdd: (path: string) => invoke<ScanReport>("model_dir_add", { path }),
   modelDirRemove: (path: string) => invoke<void>("model_dir_remove", { path }),

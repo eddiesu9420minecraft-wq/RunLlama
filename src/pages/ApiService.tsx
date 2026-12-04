@@ -12,7 +12,7 @@ export default function ApiService() {
     api.serverApiKey().then(setKey).catch(() => setKey(null));
   }, [server?.pid]);
 
-  const copy = (text: string) => { void navigator.clipboard.writeText(text); toast(t("copied")); };
+  const copy = (text: string) => { void api.clipboardWriteText(text); toast(t("copied")); };
   const base = server ? `${server.base_url}/v1` : "";
   const example = server
     ? `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer ${show && key ? key : "<API_KEY>"}" \\\n  -H "Content-Type: application/json" \\\n  -d "{\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`

@@ -5,6 +5,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
+import { api } from "../lib/api";
 
 function textOf(node: ReactNode): string {
   if (node == null || typeof node === "boolean") return "";
@@ -24,7 +25,7 @@ function Pre({ children }: { children?: ReactNode }) {
       <div className="pre-head">
         <span>{lang}</span>
         <button className="btn ghost sm icon" onClick={() => {
-          void navigator.clipboard.writeText(textOf(children).replace(/\n$/, ""));
+          void api.clipboardWriteText(textOf(children).replace(/\n$/, ""));
           setCopied(true);
           window.setTimeout(() => setCopied(false), 1200);
         }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
