@@ -12,6 +12,8 @@ import Benchmark from "./pages/Benchmark";
 import Settings from "./pages/Settings";
 import ApiService from "./pages/ApiService";
 import Planned from "./pages/Planned";
+import Agent from "./pages/Agent";
+import Mcp from "./pages/Mcp";
 import Explore from "./pages/Explore";
 import Downloads from "./pages/Downloads";
 import LaunchPanel from "./components/LaunchPanel";
@@ -38,8 +40,8 @@ const NAV: { group?: TKey; items: NavItem[] }[] = [
     { id: "voice", icon: Mic, label: "nav_voice", planned: true },
   ] },
   { group: "grp_tools", items: [
-    { id: "agent", icon: Bot, label: "nav_agent", planned: true },
-    { id: "mcp", icon: Plug, label: "nav_mcp", planned: true },
+    { id: "agent", icon: Bot, label: "nav_agent" },
+    { id: "mcp", icon: Plug, label: "nav_mcp" },
     { id: "api", icon: Server, label: "nav_api" },
   ] },
   { group: "grp_system", items: [
@@ -107,6 +109,8 @@ function PageView() {
     case "api": return <ApiService />;
     case "explore": return <Explore />;
     case "downloads": return <Downloads />;
+    case "agent": return <Agent />;
+    case "mcp": return <Mcp />;
     default: return <Planned page={page} />;
   }
 }

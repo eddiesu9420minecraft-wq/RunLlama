@@ -74,6 +74,10 @@ export interface ChatStats {
   /** Attached documents too long to send whole: how they were cut down, and the parts sent. */
   doc_mode?: "retrieved" | "head"; doc_sources?: string[]; doc_tokens?: [number, number];
 }
+export interface AgentStep { kind: "tool_call" | "tool_result" | "tool_error" | "answer"; name: string | null; args: unknown; text: string; ms: number }
+export interface AgentOutput { content: string; reasoning: string; steps: AgentStep[]; cancelled: boolean; hit_step_limit: boolean }
+export interface McpServer { id: string; name: string; command: string; args: string[]; enabled: boolean; allowed: string[] }
+export interface McpTool { name: string; description: string; input_schema: unknown }
 export interface DocContext { mode: "full" | "retrieved" | "head"; total_tokens: number; used_tokens: number; prompt: string; sources: string[]; failed: string[] }
 export type ChatEvent = { type: "content"; text: string } | { type: "reasoning"; text: string };
 export interface ChatReply { content: string; reasoning: string; stats: ChatStats; cancelled: boolean }
@@ -179,6 +183,18 @@ export const api = {
   modelsList: () => invoke<ModelRow[]>("models_list"),
   modelsScan: () => invoke<ScanReport>("models_scan"),
   attachmentsRead: (paths: string[]) => invoke<AttachResult>("attachments_read", { paths }),
+  agentRun: (messages: unknown[], sampling: Sampling, docs: { id: string; name: string; mime: string }[], useMcp: boolean, maxSteps: number, onStep: (s: AgentStep) => void) => {
+    const ch = new Channel<AgentStep>();
+    ch.onmessage = onStep;
+    return invoke<AgentOutput>("agent_run", { messages, sampling, docs, useMcp, maxSteps, onStep: ch });
+  },
+  agentCancel: () => invoke<void>("agent_cancel"),
+  mcpServers: () => invoke<McpServer[]>("mcp_servers"),
+  mcpSave: (config: McpServer) => invoke<McpServer>("mcp_save", { config }),
+  mcpRemove: (id: string) => invoke<void>("mcp_remove", { id }),
+  mcpSetAllowed: (id: string, tools: string[]) => invoke<void>("mcp_set_allowed", { id, tools }),
+  mcpTools: (id: string) => invoke<McpTool[]>("mcp_tools", { id }),
+  mcpStop: (id: string) => invoke<void>("mcp_stop", { id }),
   docContext: (docs: { id: string; name: string; mime: string }[], query: string, budget: number) =>
     invoke<DocContext>("doc_context", { docs, query, budget }),
   attachmentBytes: (name: string, bytes: Uint8Array) =>

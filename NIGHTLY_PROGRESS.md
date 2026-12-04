@@ -25,7 +25,7 @@
 | 6 | 更新後舊版 EXE 殘留清理 | 完成，已實測（單元測試 + 模擬安裝資料夾 GUI） | 02d6f82 |
 | 7 | AutoTune（含 64 位元 token 統計） | 完成，已實測（GUI，4B 模型） | ec32ccb |
 | 8 | Rust 推論引擎（正確性優先） | 實驗性完成（只有 CLI），已與 llama.cpp 對照 | 71a5cde；`docs/RUST_ENGINE.md` |
-| 9 | Agent、MCP、創作功能 | 未開始 | |
+| 9 | Agent、MCP、創作功能 | Agent 與 MCP 完成並實測（GUI）；File Engine 已接入聊天；創作功能（圖片、影片、語音）未開始 | 2bbbbc5、見下方 |
 | 10 | 整體測試、效能驗收、更新日誌 | 未開始 | |
 
 ## 工作紀錄
@@ -111,3 +111,29 @@ otepad.exe`）被拒絕。
   - 單元測試：小文件整份送出、大文件依問題擷取（含正確行號）、沒有關鍵字時改送開頭、讀不到的檔案會回報。
   - 已知問題：在生成途中重新整理頁面，不會取消後端正在進行的生成（之後的請求要排隊等它結束）。一般使用不會重新整理頁面，但仍記錄下來。
   - 未測：掃描版 PDF（沒有文字層）、超過 50 MB 的檔案、多份大型文件同時附加時的排序品質。
+- Agent（`crates/runllama-core/src/agent.rs`、`src/pages/Agent.tsx`）：
+  - 使用 llama-server 的 OpenAI 相容工具呼叫，迴圈有步數上限，可取消；每個工具結果最多 8000 字。到達上限時，最後一輪不提供工具，要求模型直接作答。
+  - 內建工具都只在本機執行，而且唯讀：
+    - `calculate`：自己寫的運算式解析器，不使用 eval，名稱與巢狀深度都有限制。
+    - `current_time`。
+    - `search_documents` 和 `read_document`：使用 File Engine，結果以不可信資料標記包起來。
+  - GUI 實測（Qwen3.5-4B）：
+    - 「1234*5678 + 98765 與今天日期」：呼叫 calculate 與 current_time，回答 7,105,417 及 2026-12-05 星期六，共 6 秒。
+    - 4000 行的文件：先 search_documents 找到 L3205-3216，再 read_document，回答 locker 47 及 4000 行。
+- MCP 用戶端（`crates/runllama-core/src/mcp.rs`、`src/pages/Mcp.tsx`）：
+  - 使用 stdio JSON-RPC，支援 initialize、tools/list（含分頁）、tools/call，並婉拒伺服器發出的請求。逾時 30 秒，單則訊息上限 8 MB。
+  - 安全：
+    - 只啟動使用者加入的程式，直接執行、不經過命令列殼層。
+    - 拒絕 .bat、.cmd、.ps1、.vbs、.lnk（cmd.exe 會重新解析參數，有命令注入風險）。
+    - 相對路徑不接受。
+    - 工具必須逐一勾選允許；呼叫時會再檢查一次。
+    - 更換程式或參數時，已允許的工具會清空。
+    - 程式關閉時會結束 MCP 子行程（已實測：關閉後沒有殘留的 node 行程）。
+  - 整合測試（`tests/mcp_node.rs`，用 Node 寫的測試伺服器）通過。
+  - GUI 實測：
+    - .cmd 被拒絕，並顯示說明。
+    - 加入 node.exe 加測試伺服器後，列出 3 個工具；只允許 add。
+    - Agent 呼叫 `mcp_Test_Tools_add {a:17,b:25}`，得到 42。
+  - 未做：HTTP/SSE 傳輸、MCP 的 resources 與 prompts、環境變數設定（避免把祕密存進資料庫）、每次呼叫前逐次確認（目前是預先允許清單）。
+  - 未測：真實的第三方 MCP 伺服器（例如官方 filesystem 伺服器需要 npx 下載套件，夜間模式不下載）。
+- 創作功能（圖片、影片、語音）：未開始。需要額外的執行環境（例如 stable-diffusion.cpp、whisper.cpp）及模型下載，留待確認後再做。側邊欄仍標示「規劃中」。

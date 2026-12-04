@@ -1,6 +1,8 @@
 //! Tauri command layer. Thin wrappers over runllama-core: no model, process
 //! or hardware logic lives here.
 
+mod agent_cmds;
+
 use runllama_core::backends::{self, Discovery, LlamaProbe};
 use runllama_core::bench::{self, BenchConfig, BenchResult};
 use runllama_core::chat::{self, ChatEvent, ChatStats, Sampling};
@@ -35,6 +37,9 @@ struct AppState {
     chat_cancel: Mutex<Option<Arc<Notify>>>,
     bench_cancel: Mutex<Option<Arc<Notify>>>,
     tune_cancel: Mutex<Option<(Arc<Notify>, Arc<std::sync::atomic::AtomicBool>)>>,
+    agent_cancel: Mutex<Option<Arc<Notify>>>,
+    /// MCP servers the user added, started on first use.
+    mcp: agent_cmds::McpClients,
     /// Last vision placement decided by llama.cpp's fit, keyed by the settings
     /// that affect it, so the command preview can show what a load will run.
     vision_cache: Mutex<std::collections::HashMap<String, String>>,
@@ -1054,6 +1059,8 @@ pub fn run() {
         chat_cancel: Mutex::new(None),
         bench_cancel: Mutex::new(None),
         tune_cancel: Mutex::new(None),
+        agent_cancel: Mutex::new(None),
+        mcp: Default::default(),
         vision_cache: Mutex::new(Default::default()),
     };
 
@@ -1237,6 +1244,14 @@ pub fn run() {
             save_text_file,
             attachments_read,
             doc_context,
+            agent_cmds::agent_run,
+            agent_cmds::agent_cancel,
+            agent_cmds::mcp_servers,
+            agent_cmds::mcp_save,
+            agent_cmds::mcp_remove,
+            agent_cmds::mcp_set_allowed,
+            agent_cmds::mcp_tools,
+            agent_cmds::mcp_stop,
             attachment_bytes,
             attachment_payload,
             attachment_original,
@@ -1254,6 +1269,10 @@ pub fn run() {
         if let RunEvent::Exit = event {
             handle.state::<AppState>().pool.stop_all();
             handle.state::<AppState>().server.stop();
+            // Dropping the clients kills the MCP server processes (kill_on_drop).
+            if let Ok(mut m) = handle.state::<AppState>().mcp.try_lock() {
+                m.clear();
+            }
             let _ = std::fs::remove_file(pid_file());
         }
     });

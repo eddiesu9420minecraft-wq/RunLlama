@@ -385,3 +385,13 @@ details.reasoning .reasoning-body { color: var(--text-2); font-size: 13px; white
 .explore-detail { min-height: 300px; }
 .explore-detail .table-wrap { overflow-x: auto; }
 @media (max-width: 860px) { .explore { grid-template-columns: 1fr; } .explore-list { max-height: 280px; } }
+
+/* Agent */
+.agent-step { margin: 4px 0; }
+.agent-step.call { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 12.5px; min-width: 0; }
+.agent-step.call code { min-width: 0; }
+.agent-step.result { margin-left: 19px; }
+.agent-step.result summary { cursor: pointer; color: var(--text-2); }
+.agent-step.result.err summary { color: var(--err); }
+.agent-step pre { white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; background: var(--raised); padding: 8px; border-radius: var(--r-s); margin: 4px 0 0; }
+.mcp-form { display: flex; flex-direction: column; gap: 6px; }

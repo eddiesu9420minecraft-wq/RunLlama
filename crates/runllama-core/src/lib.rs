@@ -5,6 +5,7 @@
 //! implementation.
 
 pub mod advisor;
+pub mod agent;
 pub mod autotune;
 pub mod attach;
 pub mod backends;
@@ -17,6 +18,7 @@ pub mod fileengine;
 pub mod gguf;
 pub mod hardware;
 pub mod hub;
+pub mod mcp;
 pub mod pool;
 pub mod models;
 pub mod paths;
