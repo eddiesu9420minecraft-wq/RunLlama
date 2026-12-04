@@ -20,6 +20,7 @@ pub mod paths;
 pub mod procjob;
 pub mod runtime;
 pub mod server;
+pub mod storage;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

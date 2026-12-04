@@ -536,8 +536,13 @@ fn not_implemented(what: &str, planned: &str) -> AnyResult<()> {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    let db = match Db::open_default() {
-        Ok(d) => d,
+    let db = match runllama_core::storage::open_database() {
+        Ok((d, moved)) => {
+            if let Some(m) = moved {
+                eprintln!("Storage move {} -> {}: {}", m.from, m.to, if m.ok { "done" } else { m.error.as_deref().unwrap_or("failed") });
+            }
+            d
+        }
         Err(e) => {
             eprintln!("Cannot open the RunLlama database: {e}");
             std::process::exit(1);

@@ -132,12 +132,21 @@ export interface DlTask {
   error: string | null; verified: boolean; speed_bps: number; eta_s: number | null; created_at: string; finished_at: string | null;
 }
 export interface PoolBudget { is_estimate: boolean; need: number; vram_free: number; ram_available: number; available: number; ok: boolean }
+export interface MoveReport { from: string; to: string; files: number; bytes: number; method: string; ok: boolean; error: string | null; skipped_links: string[]; left_behind: string[]; at: string }
+export interface StorageInfo {
+  root: string; is_default: boolean; free_bytes: number | null; parts: [string, number][];
+  pending_move_to: string | null; last_move: MoveReport | null; overridden: boolean;
+}
 export interface DlConfig { max_parallel: number; limit_bps: number }
 export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
 export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  storageInfo: () => invoke<StorageInfo>("storage_info"),
+  storageMove: (newRoot: string) => invoke<StorageInfo>("storage_move", { newRoot }),
+  storageCancelMove: () => invoke<StorageInfo>("storage_cancel_move"),
+  appRestart: () => invoke<void>("app_restart"),
   settingsAll: () => invoke<Record<string, string>>("settings_all"),
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   hwSnapshot: () => invoke<Snapshot>("hw_snapshot"),

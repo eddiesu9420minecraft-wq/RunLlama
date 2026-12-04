@@ -4,6 +4,7 @@ import { FolderPlus, RefreshCw } from "lucide-react";
 import { api, errText, type AppInfo, type Discovery, type LlamaProbe } from "../lib/api";
 import { LANGS } from "../lib/i18n";
 import { useStore, type Theme } from "../lib/store";
+import StorageSection from "../components/StorageSection";
 
 /** Components RunLlama links against or drives. Full texts: THIRD_PARTY_LICENSES.md. */
 const THIRD_PARTY: [string, string][] = [
@@ -149,6 +150,8 @@ export default function Settings() {
           ))}
         </div>
         <div className="faint small" style={{ marginTop: 8 }}>{t("set_dirs_hint")}</div>
+
+        <StorageSection />
 
         <h2>{t("set_privacy")}</h2>
         <div className="panel panel-pad">

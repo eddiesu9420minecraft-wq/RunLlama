@@ -20,7 +20,7 @@
 | 1 | Hugging Face 模型探索 | 完成，已實測（GUI） | 125a805 |
 | 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | 完成，已實測（整合測試 + GUI） | 125a805 |
 | 3 | 多模型同時載入與記憶體預算 | 完成，已實測（小模型） | b01bcfb |
-| 4 | 上傳與 mmproj 動態載入 | 動態載入與卸載完成，已實測；常駐與動態比較見 `docs/VISION_MODES.md`；File Engine 尚未接入聊天 | c9bc9df、（本次） |
+| 4 | 上傳與 mmproj 動態載入 | 動態載入與卸載完成，已實測；常駐與動態比較見 `docs/VISION_MODES.md`；File Engine 尚未接入聊天 | c9bc9df、19a35ad |
 | 5 | `ssd://` 持久化儲存 | 未開始 | |
 | 6 | 更新後舊版 EXE 殘留清理 | 未開始 | |
 | 7 | AutoTune | 未開始 | |

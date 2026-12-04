@@ -10,7 +10,7 @@ use runllama_core::hub;
 use runllama_core::pool::{self, ModelPool};
 use runllama_core::models::{self, ScanReport};
 use runllama_core::server::{self, LaunchFailure, LaunchParams, LoadOptions, ModelManager, ModelState, ServerInfo};
-use runllama_core::{advisor, attach, paths, runtime};
+use runllama_core::{advisor, attach, paths, runtime, storage};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -67,6 +67,48 @@ struct AppInfo {
     data_dir: String,
     os: String,
     arch: String,
+}
+
+#[derive(Serialize)]
+struct StorageInfo {
+    #[serde(flatten)]
+    usage: storage::Usage,
+    /// `RUNLLAMA_DATA_DIR` is set: the root is fixed and cannot be moved here.
+    overridden: bool,
+}
+
+fn storage_info_now() -> StorageInfo {
+    StorageInfo {
+        usage: storage::usage(&paths::storage_base(), &paths::data_dir()),
+        overridden: std::env::var_os("RUNLLAMA_DATA_DIR").is_some(),
+    }
+}
+
+#[tauri::command(async)]
+fn storage_info() -> StorageInfo {
+    storage_info_now()
+}
+
+/// Records a move of the storage root; it runs at the next start.
+#[tauri::command(async)]
+fn storage_move(new_root: String) -> R<StorageInfo> {
+    if std::env::var_os("RUNLLAMA_DATA_DIR").is_some() {
+        return Err("storage_overridden".into());
+    }
+    storage::request_move(&paths::storage_base(), &paths::data_dir(), Path::new(&new_root)).map_err(e)?;
+    Ok(storage_info_now())
+}
+
+#[tauri::command(async)]
+fn storage_cancel_move() -> R<StorageInfo> {
+    storage::cancel_move(&paths::storage_base()).map_err(e)?;
+    Ok(storage_info_now())
+}
+
+/// Restarts RunLlama (used to apply a storage move). Models are unloaded on exit.
+#[tauri::command]
+fn app_restart(app: tauri::AppHandle) {
+    app.restart();
 }
 
 #[tauri::command]
@@ -896,7 +938,8 @@ fn save_text_file(path: String, content: String) -> R<()> {
 }
 
 pub fn run() {
-    let db = Db::open_default().expect("cannot open the RunLlama database");
+    // Finishes a storage move requested last session before anything opens files.
+    let (db, _moved) = runllama_core::storage::open_database().expect("cannot open the RunLlama database");
 
     let db = Arc::new(db);
     let web = reqwest::Client::builder()
@@ -1064,6 +1107,10 @@ pub fn run() {
             command_preview,
             server_start,
             server_stop,
+            storage_info,
+            storage_move,
+            storage_cancel_move,
+            app_restart,
             pool_budget,
             pool_load,
             pool_stop,
