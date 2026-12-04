@@ -164,7 +164,7 @@ export default function Settings() {
             <dt>RunLlama — by Pikara</dt><dd>{t("set_version")} {info?.version} · {info?.os}/{info?.arch}</dd>
           </dl>
           <div className="muted" style={{ marginTop: 6 }}>{t("tagline")}</div>
-          <div className="note warn" style={{ marginTop: 10 }}>{t("set_license_pending")}</div>
+          <div className="note" style={{ marginTop: 10 }}>{t("set_license_pending")}</div>
           <h2 style={{ marginTop: 18 }}>{t("set_third_party")}</h2>
           <dl className="kv small">
             {THIRD_PARTY.map(([n, l]) => (<Fragment key={n}><dt>{n}</dt><dd>{l}</dd></Fragment>))}

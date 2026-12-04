@@ -30,6 +30,13 @@ Models are not part of RunLlama. Each model has its own licence, shown in the mo
 | windows | MIT OR Apache-2.0 |
 | clap | MIT OR Apache-2.0 |
 | walkdir | Unlicense OR MIT |
+| image (PNG/JPEG/WebP/GIF/BMP/TIFF decoding for attachments) | MIT OR Apache-2.0 |
+| encoding_rs | (Apache-2.0 OR MIT) AND BSD-3-Clause |
+| chardetng | Apache-2.0 OR MIT |
+| pdf-extract (and lopdf) | MIT |
+| zip | MIT |
+| quick-xml | MIT |
+| base64 | MIT OR Apache-2.0 |
 | shlex | MIT OR Apache-2.0 |
 | uuid | Apache-2.0 OR MIT |
 | chrono | MIT OR Apache-2.0 |

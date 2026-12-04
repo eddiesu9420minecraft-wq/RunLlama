@@ -118,6 +118,38 @@ CLI 已改用新的 `ModelManager`，`runllama benchmark` 正常。結果見 REA
 
 ---
 
+## 2026-12-04 · P0：視覺模型載入與附件上傳
+
+### 根本原因
+
+- 視覺：模型索引只在程式啟動時掃描。使用者在 RunLlama 執行後才放入 mmproj，索引不知道它，載入時不帶 `--mmproj`。
+- 附件：Tauri 攔截了作業系統的拖放、不支援貼上、llama.cpp（stb_image）無法解碼 WebP/TIFF、文字檔一律以 UTF-8 讀取、不支援 PDF/DOCX、未載入模型時附件按鈕停用。
+
+### 修改
+
+- `models::refresh_folder`：載入前重新索引模型所在資料夾；本地模型頁開啟時重新掃描。
+- `attach.rs`：依內容（magic bytes）判斷類型，圖片轉檔、文字編碼偵測（chardetng）、PDF 文字層、DOCX 文字；大小上限 32 MB（純文字 4 MB），文字超過 40 萬字元會截斷並告知；PDF 解析器 panic 時以錯誤回報，不會讓程式結束。
+- 聊天頁：系統檔案對話框、Tauri 拖放事件、貼上（原始位元組經 IPC 送到後端）、送出時檢查視覺能力。
+
+### 測試結果（測試建置，實際推理）
+
+| 項目 | 結果 |
+|---|---|
+| 單元測試 `attach`（Big5、UTF-8/BOM/UTF-16、二進位拒收、WebP→PNG 像素比對、DOCX XML、截斷） | 6/6 通過 |
+| 讀取 9 種檔案 | Big5 TXT（偵測為 Big5）、DOCX、PDF 文字正確；WebP/BMP/GIF/TIFF → PNG；PNG 原樣；EXE 拒收 |
+| Qwen3.5-4B + mmproj：WebP（上綠下黃） | 「The top half is green and the bottom half is yellow.」 |
+| Qwen3.5-4B + mmproj：TIFF（左紅右藍） | 「The left half is red and the right half is blue.」 |
+| Big5 會議紀錄 | 「日期：十二月十八日星期五 地點：台北第三會議室」 |
+| PDF 祕密數字 | 「7391」 |
+| DOCX | 「Project codename: PIKARA-ORANGE, launch budget: 4,200 dollars & 3 people.」 |
+| Qwen3-4B（無 mmproj）送出圖片 | 未送出、附件保留、顯示 mmproj 說明 |
+| 先索引、後放入 mmproj、不重新掃描直接載入 | 指令帶 `--mmproj`，回答紅藍正確 |
+| 使用者的 Qwen3.6-35B-A3B-UD-Q2_K_XL + mmproj-F16 | 載入 14.1 s、41/41 層、回答「上綠下黃」、生成 23.3 tok/s、首 Token 2.61 s |
+
+未實測：系統檔案對話框、從檔案總管實際拖放（無法自動化）；貼上測試使用合成的 paste 事件（處理函式與 IPC 為真實程式碼）。
+
+---
+
 ## 尚未實測
 
 - Vulkan 後端（本機沒有 Vulkan 版 llama.cpp）、多 GPU、MoE 專家卸載、`/v1/embeddings`、區網（LAN）模式。

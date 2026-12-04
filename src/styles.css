@@ -241,6 +241,9 @@ details.reasoning .reasoning-body { color: var(--text-2); font-size: 13px; white
 .composer-wrap { padding: 8px 28px 18px; }
 .composer { max-width: 800px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); padding: 8px 8px 8px 12px; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer { position: relative; }
+.composer.dropping { border-color: var(--accent); border-style: dashed; box-shadow: 0 0 0 3px var(--accent-soft); }
+.drop-hint { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 14px; background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; z-index: 2; }
 .composer textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; max-height: 220px; min-height: 24px; line-height: 1.5; padding: 4px 0; user-select: text; }
 .composer-bar { display: flex; align-items: center; gap: 6px; }
 .empty { display: grid; place-items: center; height: 100%; text-align: center; color: var(--text-2); padding: 24px; }

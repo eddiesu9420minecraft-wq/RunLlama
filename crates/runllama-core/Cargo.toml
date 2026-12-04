@@ -22,6 +22,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
 shlex = "1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+encoding_rs = "0.8.44"
+chardetng = "1.0.0"
+quick-xml = "0.42.0"
+pdf-extract = "0.12.1"
+base64 = "0.23.1"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

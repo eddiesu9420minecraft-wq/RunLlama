@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderSearch, Import, Play, RefreshCw, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { useElapsed } from "../components/LoadStatus";
@@ -38,6 +38,11 @@ export default function Models() {
       setBusy(false);
     }
   };
+
+  // Files added or removed while RunLlama runs (e.g. a downloaded mmproj) show up when this page opens.
+  useEffect(() => {
+    void api.modelsScan().then(() => refreshModels()).catch(() => {});
+  }, [refreshModels]);
 
   const scan = () => run(async () => {
     const r = await api.modelsScan();

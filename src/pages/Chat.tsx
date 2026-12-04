@@ -1,16 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   ArrowUp, ChevronRight, Copy, FileText, Paperclip, Pencil, Plus, RefreshCw, ScrollText, SlidersHorizontal, Square, Trash2, X,
 } from "lucide-react";
-import { api, errText, type Attachment, type ChatStats, type Conversation, type Message, type Sampling } from "../lib/api";
+import { api, errText, type AttachResult, type Attachment, type ChatStats, type Conversation, type Message, type Sampling } from "../lib/api";
 import { dirName, int, ms, num, pct } from "../lib/format";
 import LoadStatus from "../components/LoadStatus";
 import { useStore } from "../lib/store";
 import Markdown from "../components/Markdown";
 import { splitThink } from "../lib/think";
 
-const MAX_TEXT = 1024 * 1024;
-const MAX_IMAGE = 12 * 1024 * 1024;
+const ATTACH_EXT = [
+  "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "pdf", "docx",
+  "txt", "md", "markdown", "json", "jsonl", "csv", "tsv", "log", "ini", "cfg", "conf", "env", "srt", "vtt",
+  "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "rs", "c", "cc", "cpp", "h", "hpp", "cs", "java", "kt", "go", "rb", "php", "swift",
+  "lua", "r", "m", "sql", "html", "htm", "css", "scss", "vue", "svelte", "yaml", "yml", "toml", "xml", "sh", "bash", "ps1", "bat", "cmd",
+];
 
 function toApiMessages(systemPrompt: string, msgs: Message[]): unknown[] {
   const out: unknown[] = [];
@@ -84,7 +90,7 @@ export default function Chat() {
   const raf = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
   const llms = useMemo(() => models.filter((m) => !m.is_mmproj), [models]);
@@ -166,6 +172,10 @@ export default function Chat() {
   const send = async () => {
     const text = input.trim();
     if ((!text && attachments.length === 0) || busy || !server) return;
+    if (!server.multimodal && attachments.some((a) => a.kind === "image")) {
+      toast(t("chat_attach_no_vision"), "error");
+      return;
+    }
     let cid = convId;
     try {
       if (!cid) {
@@ -217,29 +227,67 @@ export default function Chat() {
     await refreshConvs();
   };
 
-  const onFiles = async (files: FileList | null) => {
-    if (!files) return;
-    const next: Attachment[] = [];
-    for (const f of Array.from(files)) {
-      const isImage = f.type.startsWith("image/");
-      if (isImage && !server?.multimodal) {
-        toast(t("chat_attach_no_vision"), "error");
-        continue;
-      }
-      if (f.size > (isImage ? MAX_IMAGE : MAX_TEXT)) {
-        toast(t("chat_attach_too_big"), "error");
-        continue;
-      }
-      const data = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result));
-        r.onerror = () => reject(r.error);
-        if (isImage) r.readAsDataURL(f); else r.readAsText(f);
-      });
-      next.push({ kind: isImage ? "image" : "text", name: f.name, data });
+  // Files are read and converted by the backend: the type comes from the
+  // content, WebP/GIF/BMP/TIFF become PNG, legacy text encodings are detected,
+  // PDF and DOCX text is extracted.
+  const addResult = useCallback((r: AttachResult) => {
+    for (const x of r.refused) {
+      const key = x.code === "too_large" ? "chat_attach_err_too_large"
+        : x.code === "unsupported" ? "chat_attach_err_unsupported"
+        : x.code === "no_text" ? "chat_attach_err_no_text" : "chat_attach_err_other";
+      toast(t(key, { name: x.name, detail: x.detail }), "error");
     }
-    setAttachments((a) => [...a, ...next]);
-    if (fileInput.current) fileInput.current.value = "";
+    for (const x of r.loaded) {
+      const conv = x.source.match(/^(\w+)→png$/);
+      if (conv) toast(t("chat_attach_converted", { name: x.name, from: conv[1].toUpperCase() }));
+      if (x.truncated) toast(t("chat_attach_truncated", { name: x.name, n: x.data.length }), "error");
+    }
+    if (r.loaded.length) setAttachments((a) => [...a, ...r.loaded.map((x) => ({ kind: x.kind, name: x.name, data: x.data }))]);
+  }, [t, toast]);
+
+  const attachPaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    try {
+      addResult(await api.attachmentsRead(paths));
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  }, [addResult, toast]);
+
+  const pickFiles = async () => {
+    const picked = await open({ multiple: true, filters: [{ name: t("chat_attach"), extensions: ATTACH_EXT }, { name: "*", extensions: ["*"] }] });
+    if (!picked) return;
+    await attachPaths(Array.isArray(picked) ? picked : [picked]);
+  };
+
+  // Tauri handles OS file drops itself (the page never sees an HTML5 drop), so listen to its event.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let alive = true;
+    void getCurrentWebview().onDragDropEvent((ev) => {
+      const p = ev.payload;
+      if (p.type === "enter" || p.type === "over") setDropping(true);
+      else if (p.type === "leave") setDropping(false);
+      else if (p.type === "drop") {
+        setDropping(false);
+        void attachPaths(p.paths);
+      }
+    }).then((f) => { if (alive) off = f; else f(); });
+    return () => { alive = false; off?.(); };
+  }, [attachPaths]);
+
+  const onPaste = async (e: ClipboardEvent) => {
+    const files = Array.from(e.clipboardData.files);
+    if (!files.length) return; // plain text paste stays the default behaviour
+    e.preventDefault();
+    for (const f of files) {
+      try {
+        const name = f.name && f.name !== "image.png" ? f.name : `pasted-${new Date().toISOString().replace(/[:.]/g, "-")}.${(f.type.split("/")[1] || "bin").replace("jpeg", "jpg")}`;
+        addResult(await api.attachmentBytes(name, new Uint8Array(await f.arrayBuffer())));
+      } catch (err) {
+        toast(errText(err), "error");
+      }
+    }
   };
 
   // The selector always shows what the shared runtime has (or is loading); it never loads on its own.
@@ -348,7 +396,8 @@ export default function Chat() {
             </div>
 
             <div className="composer-wrap">
-              <div className="composer">
+              <div className={"composer" + (dropping ? " dropping" : "")}>
+                {dropping && <div className="drop-hint">{t("chat_attach_drop")}</div>}
                 {attachments.length > 0 && (
                   <div className="attach-chips">
                     {attachments.map((a, i) => (
@@ -360,7 +409,7 @@ export default function Chat() {
                     ))}
                   </div>
                 )}
-                <textarea ref={textarea} rows={1} value={input} placeholder={server ? t("chat_placeholder") : switching ? t("chat_model_loading") : t("chat_select_model")}
+                <textarea ref={textarea} rows={1} value={input} onPaste={(e) => void onPaste(e)} placeholder={server ? t("chat_placeholder") : switching ? t("chat_model_loading") : t("chat_select_model")}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -369,10 +418,7 @@ export default function Chat() {
                     }
                   }} />
                 <div className="composer-bar">
-                  <input ref={fileInput} type="file" multiple hidden
-                    accept="image/png,image/jpeg,image/webp,.txt,.md,.json,.csv,.log,.py,.js,.ts,.tsx,.rs,.c,.cpp,.h,.java,.go,.html,.css,.yaml,.yml,.toml,.xml,.sh,.ps1"
-                    onChange={(e) => void onFiles(e.target.files)} />
-                  <button className="btn ghost sm icon" title={t("chat_attach")} disabled={!server} onClick={() => fileInput.current?.click()}><Paperclip size={15} /></button>
+                  <button className="btn ghost sm icon" title={t("chat_attach")} onClick={() => void pickFiles()}><Paperclip size={15} /></button>
                   <div className="grow" />
                   {busy ? (
                     <button className="btn sm" onClick={() => void api.chatCancel()}><Square size={12} />{t("chat_stop")}</button>

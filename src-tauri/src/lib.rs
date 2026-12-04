@@ -207,6 +207,10 @@ fn profile_get(state: State<'_, AppState>, model_path: String) -> R<LaunchParams
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default();
     p.model_path = model_path.clone();
+    // Pick up files added next to the model since the last scan (e.g. its mmproj).
+    if let Some(dir) = Path::new(&model_path).parent() {
+        let _ = models::refresh_folder(&state.db, dir);
+    }
     if p.mmproj_path.as_ref().map_or(true, |m| !Path::new(m).is_file()) {
         p.mmproj_path = models::list(&state.db)
             .map_err(e)?
@@ -442,6 +446,70 @@ fn bench_delete(state: State<'_, AppState>, id: i64) -> R<()> {
     state.db.delete_benchmark(id).map_err(e)
 }
 
+#[derive(Serialize)]
+struct AttachResult {
+    loaded: Vec<runllama_core::attach::Loaded>,
+    refused: Vec<runllama_core::attach::Refused>,
+}
+
+/// Reads files picked or dropped in Chat. Content decides the type, not the extension.
+#[tauri::command(async)]
+async fn attachments_read(paths: Vec<String>) -> R<AttachResult> {
+    tokio::task::spawn_blocking(move || {
+        let mut out = AttachResult { loaded: vec![], refused: vec![] };
+        for p in paths {
+            match runllama_core::attach::load_path(Path::new(&p)) {
+                Ok(l) => out.loaded.push(l),
+                Err(r) => out.refused.push(r),
+            }
+        }
+        out
+    })
+    .await
+    .map_err(e)
+}
+
+/// Same as `attachments_read` for content without a path (pasted from the
+/// clipboard). The body is the raw file; the `x-name` header carries the
+/// URI-encoded file name.
+#[tauri::command(async)]
+async fn attachment_bytes(request: tauri::ipc::Request<'_>) -> R<AttachResult> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let name = request
+        .headers()
+        .get("x-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_else(|| "clipboard".into());
+    let bytes = bytes.clone();
+    tokio::task::spawn_blocking(move || match runllama_core::attach::load_bytes(&name, &bytes) {
+        Ok(l) => AttachResult { loaded: vec![l], refused: vec![] },
+        Err(r) => AttachResult { loaded: vec![], refused: vec![r] },
+    })
+    .await
+    .map_err(e)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() && s.is_char_boundary(i + 3) {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Export formats: `json` (full result), `csv` (one row per run), `log` (raw llama.cpp log).
 #[tauri::command]
 fn bench_export(state: State<'_, AppState>, id: i64, format: String, path: String) -> R<()> {
@@ -607,6 +675,8 @@ pub fn run() {
             bench_delete,
             bench_export,
             save_text_file,
+            attachments_read,
+            attachment_bytes,
         ])
         .build(tauri::generate_context!())
         .expect("error while building RunLlama");

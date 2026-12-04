@@ -74,6 +74,9 @@ export type ChatEvent = { type: "content"; text: string } | { type: "reasoning";
 export interface ChatReply { content: string; reasoning: string; stats: ChatStats; cancelled: boolean }
 
 export interface Attachment { kind: "image" | "text"; name: string; data: string }
+export interface AttachLoaded { name: string; kind: "image" | "text"; data: string; source: string; truncated: boolean }
+export interface AttachRefused { name: string; code: string; detail: string }
+export interface AttachResult { loaded: AttachLoaded[]; refused: AttachRefused[] }
 export interface Conversation { id: string; title: string; model_path: string | null; system_prompt: string; created_at: string; updated_at: string }
 export interface Message {
   id: string; conv_id: string; seq: number; role: "user" | "assistant" | "system"; content: string; reasoning: string;
@@ -107,6 +110,9 @@ export const api = {
   activeServerExe: () => invoke<string>("active_server_exe"),
   modelsList: () => invoke<ModelRow[]>("models_list"),
   modelsScan: () => invoke<ScanReport>("models_scan"),
+  attachmentsRead: (paths: string[]) => invoke<AttachResult>("attachments_read", { paths }),
+  attachmentBytes: (name: string, bytes: Uint8Array) =>
+    invoke<AttachResult>("attachment_bytes", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
   modelDirs: () => invoke<string[]>("model_dirs"),
   modelDirAdd: (path: string) => invoke<ScanReport>("model_dir_add", { path }),
   modelDirRemove: (path: string) => invoke<void>("model_dir_remove", { path }),

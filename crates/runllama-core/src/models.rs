@@ -80,7 +80,40 @@ pub fn scan(db: &Db) -> Result<ScanReport> {
     report.scanned_dirs = dirs.len();
 
     for dir in &dirs {
-        for entry in WalkDir::new(dir).max_depth(6).follow_links(false).into_iter().flatten() {
+        index_tree(db, Path::new(dir), 6, &existing, &mut report)?;
+    }
+
+    for m in &existing {
+        if !Path::new(&m.path).is_file() {
+            db.remove_model(&m.path)?;
+            report.removed += 1;
+        }
+    }
+    Ok(report)
+}
+
+/// Re-indexes the GGUF files directly inside `dir` (not subfolders).
+///
+/// Called before a model is loaded so that files added next to it since the
+/// last full scan, such as an mmproj downloaded afterwards, are seen. Before
+/// this, a projector added while RunLlama was running stayed unknown until a
+/// restart and the model silently loaded without vision.
+pub fn refresh_folder(db: &Db, dir: &Path) -> Result<ScanReport> {
+    let mut report = ScanReport { scanned_dirs: 1, ..Default::default() };
+    let existing = db.models()?;
+    index_tree(db, dir, 1, &existing, &mut report)?;
+    for m in existing.iter().filter(|m| Path::new(&m.path).parent() == Some(dir)) {
+        if !Path::new(&m.path).is_file() {
+            db.remove_model(&m.path)?;
+            report.removed += 1;
+        }
+    }
+    Ok(report)
+}
+
+fn index_tree(db: &Db, dir: &Path, depth: usize, existing: &[ModelRow], report: &mut ScanReport) -> Result<()> {
+    {
+        for entry in WalkDir::new(dir).max_depth(depth).follow_links(false).into_iter().flatten() {
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -110,14 +143,7 @@ pub fn scan(db: &Db) -> Result<ScanReport> {
             }
         }
     }
-
-    for m in &existing {
-        if !Path::new(&m.path).is_file() {
-            db.remove_model(&m.path)?;
-            report.removed += 1;
-        }
-    }
-    Ok(report)
+    Ok(())
 }
 
 /// Registers a single file chosen by the user (the file stays where it is).
