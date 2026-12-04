@@ -6,6 +6,7 @@ use runllama_core::bench::{self, BenchConfig, BenchResult};
 use runllama_core::chat::{self, ChatEvent, ChatStats, Sampling};
 use runllama_core::db::{BenchmarkRow, Conversation, Db, Message, ModelRow};
 use runllama_core::hardware::{Monitor, Snapshot};
+use runllama_core::hub;
 use runllama_core::models::{self, ScanReport};
 use runllama_core::server::{self, LaunchFailure, LaunchParams, LoadOptions, ModelManager, ModelState, ServerInfo};
 use runllama_core::{advisor, attach, paths, runtime};
@@ -19,7 +20,11 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use tokio::sync::Notify;
 
 struct AppState {
-    db: Db,
+    db: Arc<Db>,
+    /// Hugging Face downloads (queue, progress, resume).
+    hub: hub::Downloader,
+    /// For huggingface.co (system proxy honoured; the model runtime's client is loopback-only).
+    web: reqwest::Client,
     /// The only owner of the llama-server process; every page reads its state.
     server: ModelManager,
     /// Created on first use (NVML and PDH setup), off the startup path.
@@ -680,6 +685,141 @@ fn bench_export(state: State<'_, AppState>, id: i64, format: String, path: Strin
     std::fs::write(&path, text).map_err(e)
 }
 
+// ---- Hugging Face ----------------------------------------------------------
+
+const KEYRING_SERVICE: &str = "RunLlama";
+const KEYRING_HF: &str = "huggingface-token";
+
+/// The token lives in the OS credential store (Windows Credential Manager),
+/// never in the database, the log or the UI after it was entered.
+fn hf_token_load() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_HF).ok()?.get_password().ok().filter(|t| !t.is_empty())
+}
+
+#[tauri::command]
+async fn hub_token_set(state: State<'_, AppState>, token: Option<String>) -> R<bool> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_HF).map_err(e)?;
+    match token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        Some(t) => {
+            if !t.starts_with("hf_") || t.len() > 200 || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err("hub_token_format".into());
+            }
+            entry.set_password(&t).map_err(e)?;
+            state.hub.set_token(Some(t));
+        }
+        None => {
+            let _ = entry.delete_credential();
+            state.hub.set_token(None);
+        }
+    }
+    Ok(state.hub.token().is_some())
+}
+
+#[tauri::command]
+async fn hub_search(state: State<'_, AppState>, query: String, sort: String, limit: u32) -> R<Vec<hub::RepoSummary>> {
+    hub::search(&state.web, &query, &sort, limit, state.hub.token().as_deref()).await.map_err(e)
+}
+
+#[tauri::command]
+async fn hub_repo(state: State<'_, AppState>, id: String) -> R<hub::RepoDetail> {
+    hub::repo(&state.web, &id, "main", state.hub.token().as_deref()).await.map_err(e)
+}
+
+/// Makes a finished download show up in the model library: registers the
+/// download folder once, then indexes the repository folder.
+fn index_download(db: &Db, t: &hub::DlTask) {
+    let root = download_root(db);
+    let dirs = db.model_dirs().unwrap_or_default();
+    if !dirs.iter().any(|d| root.starts_with(d)) {
+        let _ = db.add_model_dir(&root.to_string_lossy());
+    }
+    if let Some(dir) = Path::new(&t.dest).parent() {
+        let _ = models::refresh_folder(db, dir);
+    }
+}
+
+fn download_root(db: &Db) -> PathBuf {
+    db.get_setting("download_dir")
+        .ok()
+        .flatten()
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths::data_dir().join("models"))
+}
+
+#[derive(Serialize)]
+struct HubSettings {
+    download_dir: String,
+    free_bytes: Option<u64>,
+    config: hub::DlConfig,
+    has_token: bool,
+}
+
+fn hub_settings_now(state: &AppState) -> HubSettings {
+    let dir = download_root(&state.db);
+    HubSettings {
+        free_bytes: hub::available_space(&dir),
+        download_dir: dir.to_string_lossy().into_owned(),
+        config: state.hub.config(),
+        has_token: state.hub.token().is_some(),
+    }
+}
+
+#[tauri::command]
+async fn hub_settings(state: State<'_, AppState>) -> R<HubSettings> {
+    Ok(hub_settings_now(&state))
+}
+
+#[tauri::command]
+async fn hub_settings_set(state: State<'_, AppState>, download_dir: Option<String>, config: Option<hub::DlConfig>) -> R<HubSettings> {
+    if let Some(d) = download_dir {
+        let p = PathBuf::from(&d);
+        if !p.is_absolute() {
+            return Err("download folder must be an absolute path".into());
+        }
+        std::fs::create_dir_all(&p).map_err(e)?;
+        state.db.set_setting("download_dir", &d).map_err(e)?;
+    }
+    if let Some(c) = config {
+        state.hub.set_config(c);
+    }
+    Ok(hub_settings_now(&state))
+}
+
+#[tauri::command]
+async fn hub_enqueue(state: State<'_, AppState>, repo: String, files: Vec<hub::RepoFile>, force: bool) -> R<hub::EnqueueReport> {
+    let library: Vec<(String, u64)> = models::list(&state.db).map_err(e)?.into_iter().map(|m| (m.path, m.size_bytes)).collect();
+    let root = download_root(&state.db);
+    state.hub.enqueue(&repo, "main", &files, &root, &library, force).map_err(e)
+}
+
+#[tauri::command]
+async fn hub_downloads(state: State<'_, AppState>) -> R<Vec<hub::DlTask>> {
+    Ok(state.hub.list())
+}
+
+#[tauri::command]
+async fn hub_action(state: State<'_, AppState>, id: String, action: String) -> R<()> {
+    match action.as_str() {
+        "pause" => state.hub.pause(&id),
+        "resume" => state.hub.resume(&id),
+        "cancel" => state.hub.cancel(&id),
+        "remove" => {
+            state.hub.remove(&id);
+        }
+        _ => return Err("unknown action".into()),
+    }
+    Ok(())
+}
+
+/// Shows a finished download in the file manager.
+#[tauri::command]
+async fn hub_reveal(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let t = state.hub.list().into_iter().find(|t| t.id == id && t.state == "done").ok_or("not a finished download")?;
+    app.opener().reveal_item_in_dir(&t.dest).map_err(e)
+}
+
 #[tauri::command]
 fn save_text_file(path: String, content: String) -> R<()> {
     std::fs::write(&path, content).map_err(e)
@@ -688,8 +828,18 @@ fn save_text_file(path: String, content: String) -> R<()> {
 pub fn run() {
     let db = Db::open_default().expect("cannot open the RunLlama database");
 
+    let db = Arc::new(db);
+    let web = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .expect("HTTP client");
+    let downloader = hub::Downloader::new(db.clone(), web.clone());
+    downloader.set_token(hf_token_load());
     let state = AppState {
         db,
+        hub: downloader,
+        web,
         server: ModelManager::new(),
         monitor: Mutex::new(None),
         chat_cancel: Mutex::new(None),
@@ -765,6 +915,17 @@ pub fn run() {
 
             let server = app.state::<AppState>().server.clone();
 
+            // Download progress to the UI; finished files go into the model library.
+            {
+                let st = app.state::<AppState>();
+                let handle = app.handle().clone();
+                st.hub.set_sink(move |tasks| {
+                    let _ = handle.emit("hub-downloads", tasks);
+                });
+                let db = st.db.clone();
+                st.hub.set_on_done(move |t| index_download(&db, t));
+            }
+
             // Model state changes are pushed to the UI, and the pid of the
             // running server is recorded so a crashed session can be cleaned up.
             let handle = app.handle().clone();
@@ -797,6 +958,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            hub_token_set,
+            hub_search,
+            hub_repo,
+            hub_settings,
+            hub_settings_set,
+            hub_enqueue,
+            hub_downloads,
+            hub_action,
+            hub_reveal,
             settings_all,
             settings_set,
             hw_snapshot,

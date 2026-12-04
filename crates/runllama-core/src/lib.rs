@@ -13,6 +13,7 @@ pub mod db;
 pub mod fileengine;
 pub mod gguf;
 pub mod hardware;
+pub mod hub;
 pub mod models;
 pub mod paths;
 pub mod procjob;

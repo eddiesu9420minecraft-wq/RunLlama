@@ -114,11 +114,41 @@ export interface BenchResult {
 export interface BenchmarkRow { id: number; model_path: string; model_name: string; created_at: string; result: BenchResult }
 export interface BenchProgress { run: number; total: number; stats: ChatStats }
 
+
+// ---- Hugging Face ----------------------------------------------------------
+export interface RepoSummary {
+  id: string; downloads: number; likes: number; last_modified: string | null; gated: string;
+  pipeline: string | null; tags: string[]; vision: boolean;
+}
+export interface RepoFile { path: string; size: number; sha256: string | null; kind: "model" | "mmproj" | "other"; quant: string | null; shard: [number, number] | null }
+export interface FileOption { key: string; label: string; kind: "model" | "mmproj"; quant: string | null; files: string[]; size: number; complete: boolean }
+export interface RepoDetail {
+  id: string; revision: string; gated: string; license: string | null; architecture: string | null;
+  params: number | null; context_length: number | null; vision: boolean; files: RepoFile[]; options: FileOption[];
+}
+export interface DlTask {
+  id: string; repo: string; revision: string; file: string; dest: string; size: number; sha256: string | null;
+  downloaded: number; state: "queued" | "running" | "paused" | "verifying" | "done" | "failed" | "cancelled";
+  error: string | null; verified: boolean; speed_bps: number; eta_s: number | null; created_at: string; finished_at: string | null;
+}
+export interface DlConfig { max_parallel: number; limit_bps: number }
+export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
+export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   settingsAll: () => invoke<Record<string, string>>("settings_all"),
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   hwSnapshot: () => invoke<Snapshot>("hw_snapshot"),
+  hubSearch: (query: string, sort: string, limit = 40) => invoke<RepoSummary[]>("hub_search", { query, sort, limit }),
+  hubRepo: (id: string) => invoke<RepoDetail>("hub_repo", { id }),
+  hubSettings: () => invoke<HubSettings>("hub_settings"),
+  hubSettingsSet: (downloadDir: string | null, config: DlConfig | null) => invoke<HubSettings>("hub_settings_set", { downloadDir, config }),
+  hubTokenSet: (token: string | null) => invoke<boolean>("hub_token_set", { token }),
+  hubEnqueue: (repo: string, files: RepoFile[], force = false) => invoke<EnqueueReport>("hub_enqueue", { repo, files, force }),
+  hubDownloads: () => invoke<DlTask[]>("hub_downloads"),
+  hubAction: (id: string, action: "pause" | "resume" | "cancel" | "remove") => invoke<void>("hub_action", { id, action }),
+  hubReveal: (id: string) => invoke<void>("hub_reveal", { id }),
   discovery: (refresh: boolean) => invoke<Discovery>("discovery", { refresh }),
   backendProbe: (serverExe: string) => invoke<LlamaProbe>("backend_probe", { serverExe }),
   activeServerExe: () => invoke<string>("active_server_exe"),

@@ -12,6 +12,8 @@ import Benchmark from "./pages/Benchmark";
 import Settings from "./pages/Settings";
 import ApiService from "./pages/ApiService";
 import Planned from "./pages/Planned";
+import Explore from "./pages/Explore";
+import Downloads from "./pages/Downloads";
 import LaunchPanel from "./components/LaunchPanel";
 import { useElapsed } from "./components/LoadStatus";
 import LoadFailure from "./components/LoadFailure";
@@ -26,9 +28,9 @@ interface NavItem { id: Page; icon: LucideIcon; label: TKey; planned?: boolean }
 const NAV: { group?: TKey; items: NavItem[] }[] = [
   { items: [{ id: "home", icon: HomeIcon, label: "nav_home" }, { id: "chat", icon: MessageSquare, label: "nav_chat" }] },
   { group: "grp_models", items: [
-    { id: "explore", icon: Compass, label: "nav_explore", planned: true },
+    { id: "explore", icon: Compass, label: "nav_explore" },
     { id: "models", icon: HardDrive, label: "nav_models" },
-    { id: "downloads", icon: Download, label: "nav_downloads", planned: true },
+    { id: "downloads", icon: Download, label: "nav_downloads" },
   ] },
   { group: "grp_create", items: [
     { id: "image", icon: ImageIcon, label: "nav_image", planned: true },
@@ -103,6 +105,8 @@ function PageView() {
     case "bench": return <Benchmark />;
     case "settings": return <Settings />;
     case "api": return <ApiService />;
+    case "explore": return <Explore />;
+    case "downloads": return <Downloads />;
     default: return <Planned page={page} />;
   }
 }
