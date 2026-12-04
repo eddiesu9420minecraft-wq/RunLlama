@@ -6,6 +6,7 @@ members = ["crates/runllama-core", "crates/runllama-cli", "src-tauri"]
 version = "0.1.0-alpha"
 edition = "2021"
 authors = ["Pikara"]
+license = "MIT"
 repository = "https://github.com/"
 # License intentionally not set yet: the project owner has not chosen one.
 

@@ -112,6 +112,12 @@ CLI 已改用新的 `ModelManager`，`runllama benchmark` 正常。結果見 REA
 
 ---
 
+## 2026-12-04 · 專案授權
+
+專案擁有者選定 MIT 授權：新增 `LICENSE`，並寫入 Cargo workspace 與 `package.json`。
+
+---
+
 ## 尚未實測
 
 - Vulkan 後端（本機沒有 Vulkan 版 llama.cpp）、多 GPU、MoE 專家卸載、`/v1/embeddings`、區網（LAN）模式。
@@ -128,7 +134,6 @@ CLI 已改用新的 `ModelManager`，`runllama benchmark` 正常。結果見 REA
 - Qwen3.5 系列推理模型即使問簡單問題也會先長時間思考；這是模型行為，RunLlama 目前沒有提供關閉思考的選項。
 - 開發過程中曾執行 `ollama list`，意外啟動了 Ollama 程式；RunLlama 本身從不執行 Ollama。
 - 使用者 PATH 中有一筆 `C:\Program Files\GitHub CLI"`（多一個引號），會讓 cmd 找不到 node；建置時以暫時移除引號的方式繞過，系統 PATH 未修改。
-- 專案授權尚未選定。
 
 ## 下一步
 

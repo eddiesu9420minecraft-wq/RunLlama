@@ -3,6 +3,7 @@ name = "runllama-app"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "RunLlama desktop application"
 publish = false
 

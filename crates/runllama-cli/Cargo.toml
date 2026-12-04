@@ -3,6 +3,7 @@ name = "runllama-cli"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "RunLlama command line interface (shares runllama-core with the desktop app)."
 publish = false
 

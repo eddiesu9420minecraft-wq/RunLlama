@@ -3,6 +3,7 @@ name = "runllama-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "RunLlama shared core: model management, llama.cpp process control, hardware monitoring, benchmarks."
 publish = false
 

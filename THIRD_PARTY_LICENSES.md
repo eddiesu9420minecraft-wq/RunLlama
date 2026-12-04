@@ -1,6 +1,6 @@
 # Third-party software
 
-RunLlama's own licence has not been chosen yet. The components below keep their own licences.
+RunLlama itself is released under the MIT License (see [LICENSE](LICENSE)). The components below keep their own licences.
 
 This is a summary of direct dependencies. Before a release, a complete list including transitive dependencies must be generated (for example with `cargo about` / `cargo license` and `license-checker`) and shipped with the binaries. That has not been done yet.
 

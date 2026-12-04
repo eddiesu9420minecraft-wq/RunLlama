@@ -103,7 +103,7 @@ runllama remove <model>             從清單移除（--delete-file 才會刪檔
 
 ## 授權
 
-**專案授權尚未選定**，將由專案擁有者決定。在此之前請勿假設任何開源授權條款適用。
+RunLlama 以 [MIT 授權](LICENSE) 釋出。
 第三方元件見 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。安全性相關見 [SECURITY.md](SECURITY.md)。
 
 ---
@@ -116,4 +116,4 @@ Status: `v0.1.0-alpha`, first development stage, not released. It currently prov
 
 Not implemented yet: model downloads, ComfyUI image/video generation, voice, agents, MCP. Vulkan, multi-GPU, MoE offload and embeddings are wired through to llama.cpp but untested. macOS and Linux have never been built or tested.
 
-The project licence has not been chosen yet.
+RunLlama is released under the [MIT License](LICENSE).

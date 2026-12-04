@@ -56,6 +56,7 @@ Changes:
 
 **Project**
 - README, SECURITY, THIRD_PARTY_LICENSES, GitHub Actions CI.
+- Licensed under the MIT License (`LICENSE`), chosen by the project owner.
 
 ### Security
 - llama-server is bound to 127.0.0.1 and started in offline mode. A non-loopback address requires an API key of at least 16 characters.
