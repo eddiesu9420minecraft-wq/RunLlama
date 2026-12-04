@@ -7,18 +7,10 @@ import { dirName, int, ms, num, pct } from "../lib/format";
 import LoadStatus from "../components/LoadStatus";
 import { useStore } from "../lib/store";
 import Markdown from "../components/Markdown";
+import { splitThink } from "../lib/think";
 
 const MAX_TEXT = 1024 * 1024;
 const MAX_IMAGE = 12 * 1024 * 1024;
-
-/** Models without a server-side reasoning parser emit <think> blocks inline. */
-function splitThink(content: string, reasoning: string): { content: string; reasoning: string; thinkingOpen: boolean } {
-  if (reasoning || !content.trimStart().startsWith("<think>")) return { content, reasoning, thinkingOpen: false };
-  const start = content.indexOf("<think>") + 7;
-  const end = content.indexOf("</think>");
-  if (end === -1) return { content: "", reasoning: content.slice(start), thinkingOpen: true };
-  return { content: content.slice(end + 8).trimStart(), reasoning: content.slice(start, end).trim(), thinkingOpen: false };
-}
 
 function toApiMessages(systemPrompt: string, msgs: Message[]): unknown[] {
   const out: unknown[] = [];
@@ -254,7 +246,7 @@ export default function Chat() {
   const selectedPath = model.phase === "idle" ? "" : model.model_path ?? "";
   const switching = model.phase === "loading" || model.phase === "unloading";
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
-  const liveView = live ? splitThink(live.content, live.reasoning) : null;
+  const liveView = live ? splitThink(live.content, live.reasoning, true) : null;
 
   return (
     <div className="chat">

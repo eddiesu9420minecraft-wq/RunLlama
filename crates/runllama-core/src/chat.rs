@@ -79,6 +79,48 @@ pub struct ChatOutput {
     pub cancelled: bool,
 }
 
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+/// Moves reasoning that a model wrote inline into `reasoning`.
+///
+/// Same rules as `src/lib/think.ts` (final, non-streaming form):
+/// `<think>r</think>a`, and `r</think>a` when the template opened the tag in
+/// the prompt. The second form is only used when the server did not separate
+/// reasoning itself and the tag comes before any code block, so an answer
+/// that merely mentions `</think>` is left alone.
+pub fn split_think(content: &str, reasoning: &str) -> (String, String) {
+    let join = |a: &str, b: &str| match (a.is_empty(), b.is_empty()) {
+        (false, false) => format!("{a}
+{b}"),
+        (true, _) => b.to_string(),
+        _ => a.to_string(),
+    };
+    let lead = content.trim_start();
+    if let Some(body) = lead.strip_prefix(THINK_OPEN) {
+        return match body.find(THINK_CLOSE) {
+            Some(end) => (
+                body[end + THINK_CLOSE.len()..].trim_start().to_string(),
+                join(reasoning, body[..end].trim()),
+            ),
+            // Cut off while still thinking (stopped, or max tokens reached).
+            None => (String::new(), join(reasoning, body.trim())),
+        };
+    }
+    if reasoning.is_empty() {
+        if let Some(end) = content.find(THINK_CLOSE) {
+            let before_fence = content.find("```").map_or(true, |f| end < f);
+            if before_fence && !content[..end].contains(THINK_OPEN) {
+                return (
+                    content[end + THINK_CLOSE.len()..].trim_start().to_string(),
+                    content[..end].trim().to_string(),
+                );
+            }
+        }
+    }
+    (content.to_string(), reasoning.to_string())
+}
+
 pub fn build_body(messages: &[Value], sampling: &Sampling) -> Value {
     let mut body = json!({
         "messages": messages,
@@ -216,9 +258,61 @@ pub async fn stream_chat(
             }
         }
     }
+    let (content, reasoning) = split_think(&out.content, &out.reasoning);
+    out.content = content;
+    out.reasoning = reasoning;
     out.stats.total_ms = started.elapsed().as_secs_f64() * 1000.0;
     if out.cancelled && out.stats.finish_reason.is_none() {
         out.stats.finish_reason = Some("cancelled".into());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_think;
+
+    fn st(c: &str, r: &str) -> (String, String) {
+        split_think(c, r)
+    }
+
+    #[test]
+    fn server_separated_reasoning_is_kept() {
+        assert_eq!(st("answer", "why"), ("answer".into(), "why".into()));
+        assert_eq!(st("The tag </think> is mentioned", "why"), ("The tag </think> is mentioned".into(), "why".into()));
+    }
+
+    #[test]
+    fn inline_think_block() {
+        assert_eq!(st("<think>a b</think>
+
+Answer", ""), ("Answer".into(), "a b".into()));
+        assert_eq!(st("
+<think>
+plan
+</think>Answer", ""), ("Answer".into(), "plan".into()));
+    }
+
+    #[test]
+    fn opened_in_prompt() {
+        assert_eq!(st("plan here</think>Final", ""), ("Final".into(), "plan here".into()));
+    }
+
+    #[test]
+    fn cut_off_while_thinking() {
+        assert_eq!(st("<think>step 1", ""), ("".into(), "step 1".into()));
+    }
+
+    #[test]
+    fn tag_inside_code_is_content() {
+        let c = "Use ```
+</think>
+``` tags";
+        assert_eq!(st(c, ""), (c.into(), "".into()));
+    }
+
+    #[test]
+    fn multibyte_text_is_safe() {
+        assert_eq!(st("<think>先想一下</think>你好", ""), ("你好".into(), "先想一下".into()));
+    }
 }
