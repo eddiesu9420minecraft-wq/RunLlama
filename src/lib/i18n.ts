@@ -449,6 +449,19 @@ const T = {
   dl_token_body: ["只需「讀取」權限。權杖會存在系統的認證管理員，不會寫入資料庫或日誌。", "只需「读取」权限。令牌会存在系统的凭据管理器，不会写入数据库或日志。", "Read access is enough. The token is kept in the OS credential store, never in the database or logs."],
   dl_token_saved: ["權杖已儲存。", "令牌已保存。", "Token saved."],
   dl_token_hint: ["只在下載需要授權的模型時使用，只會傳送給 huggingface.co。", "只在下载需要授权的模型时使用，只会发送给 huggingface.co。", "Used only for gated models and sent only to huggingface.co."],
+  pool_tag: ["同時載入", "同时加载", "Loaded alongside"],
+  pool_tag_loading: ["同時載入中…", "同时加载中…", "Loading alongside…"],
+  pool_load: ["同時載入", "同时加载", "Load alongside"],
+  pool_load_menu: ["同時載入…", "同时加载…", "Load alongside…"],
+  pool_load_hint: ["保留目前的模型，另外啟動一個 llama-server 載入這個模型。", "保留当前的模型，另外启动一个 llama-server 加载这个模型。", "Keep the current model and start another llama-server for this one."],
+  pool_loading_toast: ["正在同時載入模型；完成後可在聊天的模型選單切換使用。", "正在同时加载模型；完成后可在聊天的模型菜单切换使用。", "Loading alongside; pick it in the chat model menu when it is ready."],
+  pool_budget_ok: ["同時載入預估：需要 {need}，目前可用 {avail}。", "同时加载预估：需要 {need}，当前可用 {avail}。", "Load alongside (estimate): needs {need}, {avail} available now."],
+  pool_budget_no: ["記憶體不足以同時載入：預估需要 {need}，目前只有 {avail} 可用。可降低上下文或先卸載其他模型。", "内存不足以同时加载：预估需要 {need}，当前只有 {avail} 可用。可降低上下文或先卸载其他模型。", "Not enough memory to load alongside: needs about {need}, only {avail} available. Lower the context or unload another model first."],
+  pool_budget_note: ["估算：權重 + 視覺投影 + KV 快取 + 緩衝區，對比目前可用的顯示卡記憶體與系統記憶體（各保留 0.5 GB 與 2 GB）。", "估算：权重 + 视觉投影 + KV 缓存 + 缓冲区，对比当前可用的显存与系统内存（各保留 0.5 GB 与 2 GB）。", "Estimate: weights + projector + KV cache + buffers, against free VRAM and RAM now (0.5 GB and 2 GB kept in reserve)."],
+  pool_err_budget: ["記憶體預算不足：預估需要 {need}，目前可用 {avail}。", "内存预算不足：预估需要 {need}，当前可用 {avail}。", "Over the memory budget: needs about {need}, {avail} available."],
+  pool_err_busy_loading: ["另一個模型正在載入或卸載，請等它完成再同時載入。", "另一个模型正在加载或卸载，请等它完成再同时加载。", "Another model is loading or unloading; wait for it to finish."],
+  pool_err_already_main: ["這個模型已經是目前的主要模型。", "这个模型已经是当前的主要模型。", "This model is already the main model."],
+  pool_err_full: ["最多只能同時載入 3 個額外模型。", "最多只能同时加载 3 个额外模型。", "At most 3 extra models can be loaded."],
 } as const;
 
 export type TKey = keyof typeof T;

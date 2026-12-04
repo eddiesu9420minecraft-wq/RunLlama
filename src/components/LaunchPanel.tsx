@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, RotateCcw, X } from "lucide-react";
-import { api, errText, type Advice, type DeviceInfo, type LaunchParams } from "../lib/api";
+import { api, errText, type Advice, type DeviceInfo, type LaunchParams, type PoolBudget } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -26,7 +26,10 @@ function NumField(p: { label: string; hint?: string; value: number; min?: number
 }
 
 export default function LaunchPanel({ modelPath }: { modelPath: string }) {
-  const { t, models, setLaunchFor, loadModel, toast, setPage } = useStore();
+  const { t, models, setLaunchFor, loadModel, toast, setPage, server, pool, loadExtra } = useStore();
+  const [budget, setBudget] = useState<PoolBudget | null>(null);
+  // "Load alongside" makes sense when another model is already loaded.
+  const canExtra = server != null && server.model_path !== modelPath && !pool.some((x) => x.model_path === modelPath);
   const model = models.find((m) => m.path === modelPath);
   const [p, setP] = useState<LaunchParams | null>(null);
   const [advice, setAdvice] = useState<Advice | null>(null);
@@ -46,12 +49,13 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
     if (!p) return;
     const id = window.setTimeout(() => {
       api.advise(p.model_path, p.ctx_size, p.cache_type_k).then(setAdvice).catch(() => setAdvice(null));
+      if (canExtra) api.poolBudget({ ...p, vision: p.vision === "cpu" ? "cpu" : "gpu" }).then(setBudget).catch(() => setBudget(null));
       api.commandPreview({ ...p, api_key: apiKey || null })
         .then((c) => { setCommand(c); setCmdError(""); })
         .catch((e) => { setCommand(""); setCmdError(errText(e)); });
     }, 250);
     return () => window.clearTimeout(id);
-  }, [p, apiKey]);
+  }, [p, apiKey, canExtra]);
 
   if (!p || !model) return null;
   const set = (patch: Partial<LaunchParams>) => setP({ ...p, ...patch });
@@ -68,6 +72,19 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
     close();
     setPage("chat");
     void loadModel({ ...p, api_key: apiKey || null });
+  };
+
+  const saveAndLoadExtra = async () => {
+    try {
+      await api.profileSave(p);
+    } catch (e) {
+      toast(errText(e), "error");
+      return;
+    }
+    if (await loadExtra({ ...p, api_key: null })) {
+      toast(t("pool_loading_toast"));
+      close();
+    }
   };
 
   const reset = () => setP({ ...DEFAULTS, model_path: p.model_path, mmproj_path: model.mmproj_path });
@@ -247,11 +264,17 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
             </div>
           )}
         </div>
+        {canExtra && budget && (
+          <div className={"note" + (budget.ok ? "" : " warn")} style={{ margin: "0 16px 10px" }} title={t("pool_budget_note")}>
+            {t(budget.ok ? "pool_budget_ok" : "pool_budget_no", { need: bytes(budget.need, 1), avail: bytes(budget.available, 1) })}
+          </div>
+        )}
         <div className="drawer-foot">
           <button className="btn ghost" onClick={reset}><RotateCcw size={14} />{t("lp_reset")}</button>
           <div className="grow" />
           <button className="btn" onClick={close}>{t("cancel")}</button>
           <button className="btn" disabled={!!cmdError} onClick={async () => { try { await api.profileSave(p); toast(t("save")); close(); } catch (e) { toast(errText(e), "error"); } }}>{t("save")}</button>
+          {canExtra && <button className="btn" disabled={!!cmdError || (budget != null && !budget.ok)} title={t("pool_load_hint")} onClick={() => void saveAndLoadExtra()}>{t("pool_load")}</button>}
           <button className="btn primary" disabled={!!cmdError} onClick={saveAndLoad}>{t("lp_save_load")}</button>
         </div>
       </aside>

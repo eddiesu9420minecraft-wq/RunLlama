@@ -7,6 +7,7 @@ use runllama_core::chat::{self, ChatEvent, ChatStats, Sampling};
 use runllama_core::db::{BenchmarkRow, Conversation, Db, Message, ModelRow};
 use runllama_core::hardware::{Monitor, Snapshot};
 use runllama_core::hub;
+use runllama_core::pool::{self, ModelPool};
 use runllama_core::models::{self, ScanReport};
 use runllama_core::server::{self, LaunchFailure, LaunchParams, LoadOptions, ModelManager, ModelState, ServerInfo};
 use runllama_core::{advisor, attach, paths, runtime};
@@ -27,6 +28,8 @@ struct AppState {
     web: reqwest::Client,
     /// The only owner of the llama-server process; every page reads its state.
     server: ModelManager,
+    /// Extra models loaded next to the main one (own processes and ports).
+    pool: ModelPool,
     /// Created on first use (NVML and PDH setup), off the startup path.
     monitor: Mutex<Option<Monitor>>,
     chat_cancel: Mutex<Option<Arc<Notify>>>,
@@ -185,6 +188,7 @@ fn model_delete(state: State<'_, AppState>, path: String, delete_file: bool) -> 
     if state.server.info().map(|i| i.model_path == path).unwrap_or(false) {
         state.server.stop();
     }
+    state.pool.stop(&path);
     models::delete(&state.db, &path, delete_file).map_err(e)
 }
 
@@ -321,6 +325,64 @@ async fn server_start(state: State<'_, AppState>, params: LaunchParams) -> Resul
     Ok(state.server.state())
 }
 
+// ---- extra models --------------------------------------------------------
+
+/// Memory a model would need with these settings, against what is free now.
+/// Free memory is read without adding back the main model: it stays loaded.
+fn pool_budget_for(state: &AppState, p: &LaunchParams) -> R<pool::Budget> {
+    let all = models::list(&state.db).map_err(e)?;
+    let model = all.iter().find(|m| m.path == p.model_path).ok_or("unknown model")?;
+    let mmproj = if p.vision == "defer" { 0 } else { file_len(p.mmproj_path.as_ref()) };
+    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(None);
+    let (free, total, ram) = advisor::memory_for_load(&snap);
+    let a = advisor::advise(model, mmproj, p.ctx_size, &p.cache_type_k, free, total, ram);
+    let need = a.model_bytes + a.mmproj_bytes + a.kv_bytes + a.overhead_bytes;
+    Ok(pool::budget(need, free, ram))
+}
+
+#[tauri::command(async)]
+fn pool_budget(state: State<'_, AppState>, params: LaunchParams) -> R<pool::Budget> {
+    pool_budget_for(&state, &params)
+}
+
+/// Loads a model next to the main one. Refused while another load is running
+/// (free memory is not meaningful then) or when the estimate does not fit.
+#[tauri::command]
+async fn pool_load(state: State<'_, AppState>, mut params: LaunchParams) -> R<Vec<ModelState>> {
+    if state.server.state().phase == "loading" || state.pool.busy() {
+        return Err("busy_loading".into());
+    }
+    if state.server.info().map(|i| i.model_path == params.model_path).unwrap_or(false) {
+        return Err("already_main".into());
+    }
+    let exe = runtime::server_exe(&state.db).map_err(e)?;
+    // The on-demand projector reload only exists for the main model.
+    if params.vision == "auto" || params.vision == "defer" {
+        params.vision = "gpu".into();
+    }
+    // Always loopback and a fresh port for extras.
+    params.host = "127.0.0.1".into();
+    params.port = 0;
+    let b = pool_budget_for(&state, &params)?;
+    if !b.ok {
+        return Err(format!("memory_budget:{}:{}", b.need, b.available));
+    }
+    let opts = LoadOptions { timeout: Duration::from_secs(1800), auto_api_key: true };
+    state.pool.load(&exe, params, opts).map_err(|f| f.to_string())?;
+    Ok(state.pool.states())
+}
+
+#[tauri::command(async)]
+fn pool_stop(state: State<'_, AppState>, model_path: String) -> Vec<ModelState> {
+    state.pool.stop(&model_path);
+    state.pool.states()
+}
+
+#[tauri::command(async)]
+fn pool_list(state: State<'_, AppState>) -> Vec<ModelState> {
+    state.pool.states()
+}
+
 /// Cancels a load in progress or unloads the model; returns once the process is gone.
 #[tauri::command(async)]
 fn server_stop(state: State<'_, AppState>) -> bool {
@@ -362,13 +424,21 @@ async fn chat_send(
     state: State<'_, AppState>,
     messages: Vec<Value>,
     sampling: Sampling,
+    model_path: Option<String>,
     on_event: Channel<ChatEvent>,
 ) -> R<ChatReply> {
-    let info = state.server.info().filter(|i| i.status == "ready").ok_or("no model is loaded")?;
+    // An extra model when the conversation uses one that is loaded next to
+    // the main model; otherwise the main model.
+    let mgr = model_path
+        .as_deref()
+        .and_then(|p| state.pool.get(p))
+        .filter(|m| m.state().phase == "ready")
+        .unwrap_or_else(|| state.server.clone());
+    let info = mgr.info().filter(|i| i.status == "ready").ok_or("no model is loaded")?;
     let cancel = Arc::new(Notify::new());
     *state.chat_cancel.lock().unwrap() = Some(cancel.clone());
-    let key = state.server.api_key();
-    let res = chat::stream_chat(state.server.http(), &info.base_url, key.as_deref(), &messages, &sampling, cancel, |ev| {
+    let key = mgr.api_key();
+    let res = chat::stream_chat(mgr.http(), &info.base_url, key.as_deref(), &messages, &sampling, cancel, |ev| {
         let _ = on_event.send(ev);
     })
     .await;
@@ -841,6 +911,7 @@ pub fn run() {
         hub: downloader,
         web,
         server: ModelManager::new(),
+        pool: ModelPool::new(),
         monitor: Mutex::new(None),
         chat_cancel: Mutex::new(None),
         bench_cancel: Mutex::new(None),
@@ -926,6 +997,13 @@ pub fn run() {
                 st.hub.set_on_done(move |t| index_download(&db, t));
             }
 
+            {
+                let handle = app.handle().clone();
+                app.state::<AppState>().pool.set_sink(move |list| {
+                    let _ = handle.emit("pool-state", list);
+                });
+            }
+
             // Model state changes are pushed to the UI, and the pid of the
             // running server is recorded so a crashed session can be cleaned up.
             let handle = app.handle().clone();
@@ -986,6 +1064,10 @@ pub fn run() {
             command_preview,
             server_start,
             server_stop,
+            pool_budget,
+            pool_load,
+            pool_stop,
+            pool_list,
             model_state,
             server_info,
             server_log,
@@ -1021,6 +1103,7 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
+            handle.state::<AppState>().pool.stop_all();
             handle.state::<AppState>().server.stop();
             let _ = std::fs::remove_file(pid_file());
         }

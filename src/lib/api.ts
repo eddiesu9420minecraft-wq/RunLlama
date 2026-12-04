@@ -131,6 +131,7 @@ export interface DlTask {
   downloaded: number; state: "queued" | "running" | "paused" | "verifying" | "done" | "failed" | "cancelled";
   error: string | null; verified: boolean; speed_bps: number; eta_s: number | null; created_at: string; finished_at: string | null;
 }
+export interface PoolBudget { is_estimate: boolean; need: number; vram_free: number; ram_available: number; available: number; ok: boolean }
 export interface DlConfig { max_parallel: number; limit_bps: number }
 export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
 export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
@@ -182,10 +183,14 @@ export const api = {
   serverInfo: () => invoke<ServerInfo | null>("server_info"),
   serverLog: () => invoke<string[]>("server_log"),
   serverApiKey: () => invoke<string | null>("server_api_key"),
-  chatSend: (messages: unknown[], sampling: Sampling, onEvent: (e: ChatEvent) => void) => {
+  poolBudget: (params: LaunchParams) => invoke<PoolBudget>("pool_budget", { params }),
+  poolLoad: (params: LaunchParams) => invoke<ModelState[]>("pool_load", { params }),
+  poolStop: (modelPath: string) => invoke<ModelState[]>("pool_stop", { modelPath }),
+  poolList: () => invoke<ModelState[]>("pool_list"),
+  chatSend: (messages: unknown[], sampling: Sampling, onEvent: (e: ChatEvent) => void, modelPath: string | null = null) => {
     const ch = new Channel<ChatEvent>();
     ch.onmessage = onEvent;
-    return invoke<ChatReply>("chat_send", { messages, sampling, onEvent: ch });
+    return invoke<ChatReply>("chat_send", { messages, sampling, modelPath, onEvent: ch });
   },
   chatCancel: () => invoke<void>("chat_cancel"),
   convList: () => invoke<Conversation[]>("conv_list"),

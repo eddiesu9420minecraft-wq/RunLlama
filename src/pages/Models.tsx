@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, FolderSearch, Import, Play, RefreshCw, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { FolderOpen, FolderSearch, Import, Layers, Play, RefreshCw, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { openMenu } from "../lib/overlay";
 import { useElapsed } from "../components/LoadStatus";
 import { api, errText, type ModelRow } from "../lib/api";
@@ -8,7 +8,7 @@ import { bytes, dirName, int } from "../lib/format";
 import { useStore } from "../lib/store";
 
 export default function Models() {
-  const { t, models, refreshModels, model, loadModelByPath, unloadModel, reopenFailure, setLaunchFor, toast, setPage } = useStore();
+  const { t, models, refreshModels, model, loadModelByPath, unloadModel, reopenFailure, setLaunchFor, toast, setPage, pool, unloadExtra, server } = useStore();
   const elapsed = useElapsed(model.phase === "loading" ? model.load_started_ms : null);
   // Guards the gap between a click and the runtime's first state event.
   const [requesting, setRequesting] = useState<string | null>(null);
@@ -96,11 +96,39 @@ export default function Models() {
                 {rows.map((m) => {
                   // One runtime, one state: this row is whatever the ModelManager says it is.
                   const phase = model.model_path === m.path ? model.phase : "idle";
+                  const extra = pool.find((x) => x.model_path === m.path) ?? null;
+                  if (extra) {
+                    return (
+                      <tr key={m.path}>
+                        <td className="name-cell">
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="ellipsis" style={{ fontWeight: 560 }} title={m.name ?? m.file_name}>{m.file_name.replace(/\.gguf$/i, "")}</span>
+                            <span className={"badge" + (extra.phase === "ready" ? " ok" : extra.phase === "failed" ? " err" : " accent")} title={extra.failure?.message}>
+                              {t("pool_tag")} · {t(extra.phase === "ready" ? "status_ready" : extra.phase === "failed" ? "status_failed" : "status_loading")}
+                            </span>
+                            {extra.info?.offloaded_layers && <span className="badge faint">GPU {extra.info.offloaded_layers}</span>}
+                          </div>
+                          <div className="faint small ellipsis selectable" title={m.path}>{dirName(m.path)}</div>
+                        </td>
+                        <td>{m.arch ?? "—"}</td>
+                        <td>{m.quant ?? "—"}</td>
+                        <td className="num">{bytes(m.size_bytes, 2)}</td>
+                        <td className="num wide-only">{int(m.ctx_train)}</td>
+                        <td className="num">{m.measured_tps != null ? `${m.measured_tps.toFixed(1)} tok/s` : "—"}</td>
+                        <td>
+                          <div className="cell-actions">
+                            <button className="btn sm" onClick={() => void unloadExtra(m.path)}><Square size={12} />{t(extra.phase === "loading" ? "load_cancel" : "unload")}</button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
                   return (
                     <tr key={m.path} onContextMenu={(e) => openMenu(e, [
                       { label: phase === "failed" ? t("retry") : t("menu_start"), icon: <Play size={14} />, disabled: phase === "ready" || phase === "loading" || phase === "unloading" || requesting !== null, action: () => void requestLoad(m.path) },
                       { label: phase === "loading" ? t("load_cancel") : t("menu_stop"), icon: <Square size={14} />, disabled: phase !== "ready" && phase !== "loading", action: () => void unloadModel() },
                       { label: t("menu_settings"), icon: <SlidersHorizontal size={14} />, action: () => setLaunchFor(m.path) },
+                      ...(server && server.model_path !== m.path && !m.is_mmproj ? [{ label: t("pool_load_menu"), icon: <Layers size={14} />, action: () => setLaunchFor(m.path) }] : []),
                       { label: t("menu_open_folder"), icon: <FolderOpen size={14} />, action: () => void api.revealPath(m.path).catch((err) => toast(errText(err), "error")) },
                       "sep",
                       { label: t("menu_remove"), icon: <Trash2 size={14} />, danger: true, action: () => { setDeleteFile(false); setRemoving(m); } },

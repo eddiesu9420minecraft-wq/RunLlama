@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { listen } from "@tauri-apps/api/event";
 import { api, defaultSampling, errText, idleModel, type LaunchFailure, type LaunchParams, type ModelRow, type ModelState, type Sampling, type ServerInfo } from "./api";
 import { translate, type Lang, type TKey } from "./i18n";
+import { bytes } from "./format";
 
 export type Theme = "system" | "light" | "dark";
 export type Page =
@@ -46,6 +47,11 @@ interface Store {
   setLaunchFor: (path: string | null) => void;
   logOpen: boolean;
   setLogOpen: (v: boolean) => void;
+  /** Extra models loaded next to the main one. */
+  pool: ModelState[];
+  /** Loads a model next to the main one; false when refused (a toast says why). */
+  loadExtra: (params: LaunchParams) => Promise<boolean>;
+  unloadExtra: (path: string) => Promise<void>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -111,6 +117,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void un.then((f) => f());
     };
   }, [applyModel]);
+
+  const [pool, setPool] = useState<ModelState[]>([]);
+  useEffect(() => {
+    api.poolList().then(setPool).catch(() => {});
+    const un = listen<ModelState[]>("pool-state", (e) => setPool(e.payload));
+    return () => { void un.then((f) => f()); };
+  }, []);
 
   // A benchmark or a new model changes the list (measured speed, loaded badge).
   useEffect(() => {
@@ -218,11 +231,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback((key: TKey, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
 
+  const loadExtra = useCallback(async (params: LaunchParams) => {
+    try {
+      setPool(await api.poolLoad(params));
+      return true;
+    } catch (e) {
+      const msg = errText(e);
+      if (msg.startsWith("memory_budget:")) {
+        const [, need, avail] = msg.split(":");
+        toast(translate(lang, "pool_err_budget", { need: bytes(Number(need), 1), avail: bytes(Number(avail), 1) }), "error");
+      } else if (msg === "busy_loading" || msg === "already_main" || msg.startsWith("pool_full")) {
+        toast(translate(lang, msg.startsWith("pool_full") ? "pool_err_full" : (`pool_err_${msg}` as TKey)), "error");
+      } else {
+        toast(msg, "error");
+      }
+      return false;
+    }
+  }, [lang, toast]);
+  const unloadExtra = useCallback(async (path: string) => {
+    setPool(await api.poolStop(path));
+  }, []);
+
   const value = useMemo<Store>(() => ({
     lang, setLang, theme, setTheme, t, page, setPage, models, refreshModels, model, server,
     load, loadModel, loadModelByPath, unloadModel, clearFailure, reopenFailure, sampling, setSampling, toast, toasts,
-    launchFor, setLaunchFor, logOpen, setLogOpen,
-  }), [lang, setLang, theme, setTheme, t, page, models, refreshModels, model, server, load, loadModel,
+    launchFor, setLaunchFor, logOpen, setLogOpen, pool, loadExtra, unloadExtra,
+  }), [pool, loadExtra, unloadExtra, lang, setLang, theme, setTheme, t, page, models, refreshModels, model, server, load, loadModel,
     loadModelByPath, unloadModel, clearFailure, reopenFailure, sampling, setSampling, toast, toasts, launchFor, logOpen]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

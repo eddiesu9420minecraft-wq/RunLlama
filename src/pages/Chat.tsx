@@ -94,7 +94,13 @@ function SamplingField(p: { label: string; value: number; step: number; onChange
 }
 
 export default function Chat() {
-  const { t, models, model, server, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor } = useStore();
+  const { t, models, model, server: mainServer, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor, pool } = useStore();
+  /** Model path of an extra model (loaded next to the main one) this chat talks to; null = the main model. */
+  const [target, setTarget] = useState<string | null>(null);
+  const extraState = target ? pool.find((p) => p.model_path === target) ?? null : null;
+  const server = target ? (extraState?.phase === "ready" ? extraState.info : null) : mainServer;
+  // The extra model was unloaded: fall back to the main model.
+  useEffect(() => { if (target && !extraState) setTarget(null); }, [target, extraState]);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -174,7 +180,7 @@ export default function Chat() {
             setLive({ ...liveRef.current });
           });
         }
-      });
+      }, target);
       if (reply.content || reply.reasoning) {
         const stats = { ...reply.stats, model: server?.model_name };
         const saved = await api.msgAdd(cid, "assistant", reply.content, reply.reasoning, [], stats);
@@ -190,14 +196,14 @@ export default function Chat() {
       setBusy(false);
       void refreshConvs();
     }
-  }, [refreshConvs, server?.model_name, toast]);
+  }, [refreshConvs, server?.model_name, target, toast]);
 
   const send = async () => {
     const text = input.trim();
     if ((!text && attachments.length === 0) || busy || !server) return;
     if (!server.multimodal && attachments.some((a) => a.kind === "image")) {
       // The projector was left out to keep VRAM for the model: add it now.
-      if (server.params.vision === "defer" && server.params.mmproj_path) {
+      if (!target && server.params.vision === "defer" && server.params.mmproj_path) {
         setBusy(true);
         toast(t("chat_vision_loading"));
         const ok = await loadModel({ ...server.params, vision: "gpu", api_key: null }) && await waitForVision(server.model_path);
@@ -425,8 +431,15 @@ export default function Chat() {
   };
 
   // The selector always shows what the shared runtime has (or is loading); it never loads on its own.
-  const selectedPath = model.phase === "idle" ? "" : model.model_path ?? "";
-  const switching = model.phase === "loading" || model.phase === "unloading";
+  const mainPath = model.phase === "idle" ? "" : model.model_path ?? "";
+  const selectedPath = target ?? mainPath;
+  const switching = !target && (model.phase === "loading" || model.phase === "unloading");
+  const pick = (path: string) => {
+    if (!path) return;
+    if (pool.some((p) => p.model_path === path)) return setTarget(path);
+    setTarget(null);
+    if (path !== mainServer?.model_path && path !== mainPath) void loadModelByPath(path);
+  };
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const liveView = live ? splitThink(live.content, live.reasoning, true) : null;
 
@@ -450,14 +463,19 @@ export default function Chat() {
 
       <section className="chat-main">
         <div className="chat-top">
-          <select className="select" value={selectedPath} disabled={busy || model.phase === "unloading"}
-            onChange={(e) => e.target.value && e.target.value !== server?.model_path && void loadModelByPath(e.target.value)}>
+          <select className="select" value={selectedPath} disabled={busy || (!target && model.phase === "unloading")}
+            onChange={(e) => pick(e.target.value)}>
             <option value="">{t("chat_select_model")}</option>
-            {llms.map((m) => <option key={m.path} value={m.path}>{modelLabel(m)}</option>)}
+            {llms.map((m) => {
+              const extra = pool.find((p) => p.model_path === m.path);
+              return <option key={m.path} value={m.path}>{modelLabel(m)}{extra ? ` · ${t(extra.phase === "ready" ? "pool_tag" : "pool_tag_loading")}` : ""}</option>;
+            })}
           </select>
-          {switching ? <LoadStatus compact />
+          {target && extraState?.phase === "loading" ? <span className="row muted small"><span className="dot loading" />{t("pool_tag_loading")}</span>
+            : switching ? <LoadStatus compact />
             : server ? <span className="row muted small"><span className="dot ok" />{t("ready")} · {ms(server.load_ms)} · GPU {server.offloaded_layers ?? "—"}</span>
-            : model.phase === "failed" ? <button className="btn ghost sm" onClick={reopenFailure}><span className="dot err" />{t("status_failed")} · {t("load_view_error")}</button>
+            : target && extraState?.phase === "failed" ? <span className="row small" style={{ color: "var(--err)" }} title={extraState.failure?.message}><span className="dot err" />{t("status_failed")}</span>
+            : !target && model.phase === "failed" ? <button className="btn ghost sm" onClick={reopenFailure}><span className="dot err" />{t("status_failed")} · {t("load_view_error")}</button>
             : null}
           <div className="grow" />
           {server?.n_ctx != null && (
