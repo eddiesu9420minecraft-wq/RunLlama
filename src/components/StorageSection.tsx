@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderInput, RotateCw, X } from "lucide-react";
-import { api, errText, type StorageInfo } from "../lib/api";
+import { api, errText, type Residue, type StorageInfo } from "../lib/api";
 import { confirmDialog } from "../lib/overlay";
 import { bytes, fileSize } from "../lib/format";
 import type { TKey } from "../lib/i18n";
@@ -11,8 +11,20 @@ import { useStore } from "../lib/store";
 export default function StorageSection() {
   const { t, toast } = useStore();
   const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [residue, setResidue] = useState<Residue[]>([]);
 
-  useEffect(() => { api.storageInfo().then(setInfo).catch(() => {}); }, []);
+  useEffect(() => {
+    api.storageInfo().then(setInfo).catch(() => {});
+    api.cleanupScan().then(setResidue).catch(() => {});
+  }, []);
+
+  const clean = async () => {
+    const list = residue.map((r) => `${r.path} (${fileSize(r.size)})`).join(String.fromCharCode(10));
+    if (!(await confirmDialog(t("cl_confirm"), list, { okLabel: t("cl_remove"), danger: true }))) return;
+    const r = await api.cleanupRemove(residue.map((x) => x.path));
+    toast(t("cl_done", { n: r.removed.length, size: fileSize(r.freed) }) + (r.failed.length ? " " + t("cl_failed", { n: r.failed.length }) : ""), r.failed.length ? "error" : "info");
+    setResidue(await api.cleanupScan());
+  };
   if (!info) return null;
 
   const errMsg = (m: string) => {
@@ -69,6 +81,15 @@ export default function StorageSection() {
           </div>
         )}
         <div className="faint small" style={{ marginTop: 10 }}>{t("st_hint")}</div>
+        {residue.length > 0 && (
+          <div className="note warn" style={{ marginTop: 10 }}>
+            <div className="row">
+              <span className="grow">{t("cl_found", { n: residue.length, size: fileSize(residue.reduce((a, r) => a + r.size, 0)) })}</span>
+              <button className="btn sm" onClick={() => void clean()}>{t("cl_remove")}</button>
+            </div>
+            {residue.map((r) => <div key={r.path} className="mono small ellipsis" title={r.path}>{r.path} · {t(r.reason === "old_binary" ? "cl_old_binary" : "cl_leftover")}</div>)}
+          </div>
+        )}
       </div>
     </>
   );

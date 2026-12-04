@@ -105,6 +105,21 @@ fn storage_cancel_move() -> R<StorageInfo> {
     Ok(storage_info_now())
 }
 
+/// Old program files an update left in the install folder (installed copies only).
+#[tauri::command(async)]
+fn cleanup_scan() -> Vec<runllama_core::cleanup::Residue> {
+    use runllama_core::cleanup;
+    cleanup::current_install().map(|(dir, exe)| cleanup::find_residue(&dir, &exe)).unwrap_or_default()
+}
+
+/// Removes files the user confirmed; each must still be in a fresh scan.
+#[tauri::command(async)]
+fn cleanup_remove(paths: Vec<String>) -> R<runllama_core::cleanup::CleanupReport> {
+    use runllama_core::cleanup;
+    let (dir, exe) = cleanup::current_install().ok_or("cannot find the program folder")?;
+    Ok(cleanup::remove_residue(&dir, &exe, &paths))
+}
+
 /// Restarts RunLlama (used to apply a storage move). Models are unloaded on exit.
 #[tauri::command]
 fn app_restart(app: tauri::AppHandle) {
@@ -1111,6 +1126,8 @@ pub fn run() {
             storage_move,
             storage_cancel_move,
             app_restart,
+            cleanup_scan,
+            cleanup_remove,
             pool_budget,
             pool_load,
             pool_stop,

@@ -9,6 +9,7 @@ pub mod attach;
 pub mod backends;
 pub mod bench;
 pub mod chat;
+pub mod cleanup;
 pub mod db;
 pub mod fileengine;
 pub mod gguf;

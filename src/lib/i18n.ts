@@ -495,6 +495,13 @@ const T = {
   st_err_not_dir: ["選擇的不是資料夾。", "选择的不是文件夹。", "That is not a folder."],
   st_err_not_empty: ["目標資料夾必須是空的。", "目标文件夹必须是空的。", "The target folder must be empty."],
   st_err_overridden: ["資料位置由環境變數指定，無法移動。", "数据位置由环境变量指定，无法移动。", "The location is set by an environment variable."],
+  cl_found: ["程式資料夾內有 {n} 個舊版更新殘留檔案（{size}）。", "程序文件夹内有 {n} 个旧版更新残留文件（{size}）。", "{n} files left by an older version in the program folder ({size})."],
+  cl_remove: ["清理", "清理", "Clean up"],
+  cl_confirm: ["要刪除這些舊版殘留檔案嗎？", "要删除这些旧版残留文件吗？", "Delete these files left by an older version?"],
+  cl_done: ["已清理 {n} 個檔案，釋放 {size}。", "已清理 {n} 个文件，释放 {size}。", "Removed {n} files, freed {size}."],
+  cl_failed: ["{n} 個檔案正在使用中，未刪除。", "{n} 个文件正在使用中，未删除。", "{n} files are in use and were not removed."],
+  cl_old_binary: ["舊版程式", "旧版程序", "old program"],
+  cl_leftover: ["更新暫存檔", "更新临时文件", "update leftover"],
 } as const;
 
 export type TKey = keyof typeof T;

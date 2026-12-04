@@ -137,6 +137,8 @@ export interface StorageInfo {
   root: string; is_default: boolean; free_bytes: number | null; parts: [string, number][];
   pending_move_to: string | null; last_move: MoveReport | null; overridden: boolean;
 }
+export interface Residue { path: string; size: number; reason: "old_binary" | "leftover" }
+export interface CleanupReport { removed: string[]; freed: number; failed: [string, string][]; refused: string[] }
 export interface DlConfig { max_parallel: number; limit_bps: number }
 export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
 export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
@@ -147,6 +149,8 @@ export const api = {
   storageMove: (newRoot: string) => invoke<StorageInfo>("storage_move", { newRoot }),
   storageCancelMove: () => invoke<StorageInfo>("storage_cancel_move"),
   appRestart: () => invoke<void>("app_restart"),
+  cleanupScan: () => invoke<Residue[]>("cleanup_scan"),
+  cleanupRemove: (paths: string[]) => invoke<CleanupReport>("cleanup_remove", { paths }),
   settingsAll: () => invoke<Record<string, string>>("settings_all"),
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   hwSnapshot: () => invoke<Snapshot>("hw_snapshot"),
