@@ -1,0 +1,553 @@
+//! `runllama` command line interface. All behaviour comes from runllama-core,
+//! the same crate the desktop app uses.
+
+use clap::{Args, Parser, Subcommand};
+use runllama_core::bench::{self, BenchConfig};
+use runllama_core::chat::{self, ChatEvent, Sampling};
+use runllama_core::db::Db;
+use runllama_core::hardware::Monitor;
+use runllama_core::server::{LaunchParams, ServerInfo, ServerManager};
+use runllama_core::{advisor, models, paths, runtime};
+use serde_json::json;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+
+#[derive(Parser)]
+#[command(name = "runllama", version, about = "RunLlama - Your hardware. Your AI. Your freedom.", long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Clone, Default)]
+struct LaunchOpts {
+    /// GPU layers: auto, all, or a number
+    #[arg(long, default_value = "auto")]
+    ngl: String,
+    /// Context size in tokens (0 = model default)
+    #[arg(long, short = 'c', default_value_t = 8192)]
+    ctx: u32,
+    /// Device: auto, cpu, or e.g. CUDA0
+    #[arg(long, default_value = "auto")]
+    device: String,
+    /// CPU threads (-1 = auto)
+    #[arg(long, short = 't', default_value_t = -1)]
+    threads: i32,
+    /// KV cache type for K and V (f16, q8_0, q4_0, ...)
+    #[arg(long, default_value = "f16")]
+    kv: String,
+    /// Flash attention: auto, on, off
+    #[arg(long, default_value = "auto")]
+    flash_attn: String,
+    /// Extra llama-server arguments (quoted string)
+    #[arg(long, default_value = "")]
+    extra: String,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Load a model and chat in the terminal
+    Run {
+        model: String,
+        #[command(flatten)]
+        launch: LaunchOpts,
+        /// System prompt
+        #[arg(long)]
+        system: Option<String>,
+    },
+    /// Download a model (not implemented in this version)
+    Pull { model: String },
+    /// List local models
+    List {
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a model from the index
+    Remove {
+        model: String,
+        /// Also delete the file from disk
+        #[arg(long)]
+        delete_file: bool,
+    },
+    /// Start an OpenAI-compatible API server for a model
+    Serve {
+        model: String,
+        #[command(flatten)]
+        launch: LaunchOpts,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+        /// Required when --host is not a loopback address
+        #[arg(long, env = "RUNLLAMA_API_KEY", hide_env_values = true)]
+        api_key: Option<String>,
+    },
+    /// Stop the server started by `runllama serve`
+    Stop,
+    /// Measure real inference speed and memory use
+    Benchmark {
+        model: String,
+        #[command(flatten)]
+        launch: LaunchOpts,
+        #[arg(long, default_value_t = 3)]
+        runs: u32,
+        #[arg(long, default_value_t = 256)]
+        max_tokens: i32,
+        /// Write the full result as JSON
+        #[arg(long)]
+        json: Option<String>,
+        /// Write per-run rows as CSV
+        #[arg(long)]
+        csv: Option<String>,
+        /// Write the raw llama.cpp log
+        #[arg(long)]
+        log: Option<String>,
+    },
+    /// Image generation (not implemented in this version)
+    Image,
+    /// Video generation (not implemented in this version)
+    Video,
+    /// Show live hardware usage
+    Monitor {
+        /// Print one sample and exit
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show or change configuration
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// Show settings, model folders and detected backends
+    Show,
+    /// Search this machine for llama.cpp, Ollama, ComfyUI and model folders
+    Discover,
+    /// Register a folder that contains GGUF models
+    AddDir { path: String },
+    /// Unregister a model folder (files are not touched)
+    RemoveDir { path: String },
+    /// Set the llama-server executable to use
+    SetServer { path: String },
+}
+
+type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn gib(b: u64) -> String {
+    format!("{:.2} GiB", b as f64 / 1073741824.0)
+}
+
+fn mib(b: u64) -> String {
+    format!("{:.0} MiB", b as f64 / 1048576.0)
+}
+
+fn opt_f(v: Option<f64>, unit: &str) -> String {
+    v.map(|x| format!("{x:.2} {unit}")).unwrap_or_else(|| "n/a".into())
+}
+
+fn params_for(model: &runllama_core::db::ModelRow, o: &LaunchOpts) -> LaunchParams {
+    LaunchParams {
+        model_path: model.path.clone(),
+        mmproj_path: model.mmproj_path.clone(),
+        device: o.device.clone(),
+        gpu_layers: o.ngl.clone(),
+        ctx_size: o.ctx,
+        threads: o.threads,
+        cache_type_k: o.kv.clone(),
+        cache_type_v: o.kv.clone(),
+        flash_attn: o.flash_attn.clone(),
+        extra_args: o.extra.clone(),
+        ..Default::default()
+    }
+}
+
+fn ensure_models(db: &Db) -> AnyResult<()> {
+    if db.model_dirs()?.is_empty() {
+        eprintln!("No model folders registered yet - searching this machine for GGUF models...");
+        let d = runtime::refresh_discovery(db)?;
+        eprintln!("Found {} model folder(s).", d.gguf_dirs.len());
+    }
+    models::scan(db)?;
+    Ok(())
+}
+
+async fn launch(db: &Db, mgr: &ServerManager, params: LaunchParams) -> AnyResult<ServerInfo> {
+    let exe = runtime::server_exe(db)?;
+    eprintln!("Loading {} ...", params.model_path);
+    match mgr.start(&exe, params, Duration::from_secs(900)).await {
+        Ok(info) => {
+            eprintln!(
+                "Ready in {:.1}s  |  ctx {}  |  GPU layers {}  |  {}",
+                info.load_ms.unwrap_or(0) as f64 / 1000.0,
+                info.n_ctx.map(|c| c.to_string()).unwrap_or_else(|| "?".into()),
+                info.offloaded_layers.clone().unwrap_or_else(|| "?".into()),
+                info.base_url
+            );
+            Ok(info)
+        }
+        Err(f) => {
+            eprintln!("\nFailed to load the model ({}): {}", f.kind, f.message);
+            eprintln!("Command: {}", f.command_line);
+            eprintln!("--- last llama.cpp log lines ---");
+            for l in f.log_tail.iter().rev().take(25).rev() {
+                eprintln!("{l}");
+            }
+            if f.kind == "oom" {
+                eprintln!("\nOut of memory. Options: --ngl <smaller number>, --ctx <smaller>, --kv q8_0, or --device cpu.");
+            }
+            Err("model load failed".into())
+        }
+    }
+}
+
+fn print_stats(s: &chat::ChatStats) {
+    eprintln!(
+        "\n[prompt {} tok @ {} | gen {} tok @ {} | TTFT {} | total {:.0} ms]",
+        s.prompt_tokens.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()),
+        opt_f(s.prompt_tps, "tok/s"),
+        s.gen_tokens.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()),
+        opt_f(s.gen_tps, "tok/s"),
+        opt_f(s.ttft_ms, "ms"),
+        s.total_ms
+    );
+}
+
+async fn cmd_run(db: &Db, model: String, o: LaunchOpts, system: Option<String>) -> AnyResult<()> {
+    ensure_models(db)?;
+    let m = runtime::resolve_model(db, &model)?;
+    let mgr = ServerManager::new();
+    let info = launch(db, &mgr, params_for(&m, &o)).await?;
+    let mut messages = Vec::new();
+    if let Some(s) = system {
+        messages.push(json!({"role": "system", "content": s}));
+    }
+    eprintln!("Type a message and press Enter. /bye to quit.");
+    let stdin = std::io::stdin();
+    loop {
+        eprint!("\n>>> ");
+        std::io::stderr().flush().ok();
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            break;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "/bye" || line == "/exit" {
+            break;
+        }
+        messages.push(json!({"role": "user", "content": line}));
+        let cancel = Arc::new(Notify::new());
+        let c2 = cancel.clone();
+        let ctrlc = tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                c2.notify_one();
+            }
+        });
+        let mut in_reasoning = false;
+        let out = chat::stream_chat(mgr.http(), &info.base_url, None, &messages, &Sampling::default(), cancel, |ev| {
+            let mut so = std::io::stdout();
+            match ev {
+                ChatEvent::Reasoning { text } => {
+                    if !in_reasoning {
+                        in_reasoning = true;
+                        let _ = write!(so, "[thinking] ");
+                    }
+                    let _ = write!(so, "{text}");
+                }
+                ChatEvent::Content { text } => {
+                    if in_reasoning {
+                        in_reasoning = false;
+                        let _ = write!(so, "\n[answer] ");
+                    }
+                    let _ = write!(so, "{text}");
+                }
+            }
+            let _ = so.flush();
+        })
+        .await;
+        ctrlc.abort();
+        match out {
+            Ok(o) => {
+                println!();
+                print_stats(&o.stats);
+                messages.push(json!({"role": "assistant", "content": o.content}));
+            }
+            Err(e) => {
+                eprintln!("\nError: {e}");
+                messages.pop();
+            }
+        }
+    }
+    mgr.stop();
+    Ok(())
+}
+
+async fn cmd_serve(db: &Db, model: String, o: LaunchOpts, host: String, port: u16, api_key: Option<String>) -> AnyResult<()> {
+    ensure_models(db)?;
+    let m = runtime::resolve_model(db, &model)?;
+    let mut p = params_for(&m, &o);
+    p.host = host;
+    p.port = port;
+    p.api_key = api_key;
+    let mgr = ServerManager::new();
+    mgr.set_log_sink(|l| eprintln!("{l}"));
+    let info = launch(db, &mgr, p).await?;
+    paths::ensure_data_dir()?;
+    std::fs::write(paths::serve_state_path(), serde_json::to_string_pretty(&json!({"pid": info.pid, "port": info.port, "host": info.host}))?)?;
+    eprintln!("OpenAI-compatible API: {}/v1  (Ctrl+C to stop)", info.base_url);
+    if info.host != "127.0.0.1" {
+        eprintln!("Listening on {} - requests must send the API key as a Bearer token.", info.host);
+    }
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                if mgr.info().is_none() {
+                    eprintln!("llama-server exited.");
+                    break;
+                }
+            }
+        }
+    }
+    mgr.stop();
+    let _ = std::fs::remove_file(paths::serve_state_path());
+    Ok(())
+}
+
+fn cmd_stop() -> AnyResult<()> {
+    let path = paths::serve_state_path();
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        println!("No server started by `runllama serve` is recorded.");
+        return Ok(());
+    };
+    let v: serde_json::Value = serde_json::from_str(&text)?;
+    let pid = v["pid"].as_u64().unwrap_or(0) as u32;
+    let killed = Monitor::new().kill_if_named(pid, "llama-server");
+    let _ = std::fs::remove_file(&path);
+    println!("{}", if killed { format!("Stopped llama-server (pid {pid}).") } else { "Server was not running.".to_string() });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cmd_benchmark(
+    db: &Db,
+    model: String,
+    o: LaunchOpts,
+    runs: u32,
+    max_tokens: i32,
+    json_out: Option<String>,
+    csv_out: Option<String>,
+    log_out: Option<String>,
+) -> AnyResult<()> {
+    ensure_models(db)?;
+    let m = runtime::resolve_model(db, &model)?;
+    let mgr = ServerManager::new();
+    let info = launch(db, &mgr, params_for(&m, &o)).await?;
+    let cfg = BenchConfig { runs, max_tokens, ..Default::default() };
+    eprintln!("Running {} timed run(s), up to {} tokens each ...", cfg.runs, cfg.max_tokens);
+    let cancel = Arc::new(Notify::new());
+    let res = bench::run(mgr.http(), &info, None, &cfg, cancel, |i, n, s| {
+        eprintln!(
+            "  run {i}/{n}: prompt {} | gen {} ({} tok) | TTFT {}",
+            opt_f(s.prompt_tps, "tok/s"),
+            opt_f(s.gen_tps, "tok/s"),
+            s.gen_tokens.unwrap_or(0),
+            opt_f(s.ttft_ms, "ms")
+        );
+    })
+    .await;
+    let log = mgr.log_lines();
+    mgr.stop();
+    let r = res?;
+    let h = &r.hardware;
+    let b = |v: Option<u64>| v.map(mib).unwrap_or_else(|| "n/a".into());
+    let f = |v: Option<f32>, u: &str| v.map(|x| format!("{x:.1} {u}")).unwrap_or_else(|| "n/a".into());
+    println!("\n=== RunLlama benchmark (measured) ===");
+    println!("Model              : {}", r.model_name);
+    println!("Model load time    : {:.2} s", r.load_ms.unwrap_or(0) as f64 / 1000.0);
+    println!("Context            : {}", r.n_ctx.map(|c| c.to_string()).unwrap_or_else(|| "n/a".into()));
+    println!("GPU layers         : {}", r.offloaded_layers.clone().unwrap_or_else(|| "n/a".into()));
+    println!("Prompt processing  : {}", opt_f(r.summary.prompt_tps_avg, "tok/s"));
+    println!("Generation         : {}  (min {}, max {})", opt_f(r.summary.gen_tps_avg, "tok/s"), opt_f(r.summary.gen_tps_min, ""), opt_f(r.summary.gen_tps_max, ""));
+    println!("Time to first token: {}", opt_f(r.summary.ttft_ms_avg, "ms"));
+    println!("Tokens generated   : {}", r.summary.gen_tokens_total);
+    println!("Inference time     : {:.2} s", r.summary.total_ms / 1000.0);
+    println!("GPU                : {}", h.gpu_name.clone().unwrap_or_else(|| "n/a".into()));
+    println!("VRAM (dedicated)   : {} peak, process  /  {} peak, whole adapter  /  {} total", b(h.proc_vram_dedicated_peak), b(h.gpu_dedicated_peak), b(h.vram_total));
+    println!("Shared GPU memory  : {} peak, process  /  {} peak, whole adapter", b(h.proc_vram_shared_peak), b(h.gpu_shared_peak));
+    println!("RAM (process)      : {} peak", b(h.proc_ram_peak));
+    println!("CPU usage          : {} avg system, {} avg llama-server", f(h.cpu_percent_avg, "%"), f(h.proc_cpu_percent_avg, "%"));
+    println!("GPU usage          : {} avg, {} peak", f(h.gpu_util_avg, "%"), f(h.gpu_util_peak, "%"));
+    println!("GPU temperature    : {} peak", f(h.gpu_temp_peak, "C"));
+    println!("GPU power          : {} avg, {} peak", f(h.gpu_power_avg, "W"), f(h.gpu_power_peak, "W"));
+    println!("Hardware samples   : {}", h.samples);
+
+    let value = serde_json::to_value(&r)?;
+    db.add_benchmark(&r.model_path, &r.model_name, &value)?;
+    if let Some(p) = json_out {
+        std::fs::write(&p, serde_json::to_string_pretty(&value)?)?;
+        println!("JSON written to {p}");
+    }
+    if let Some(p) = csv_out {
+        std::fs::write(&p, bench::to_csv(&r))?;
+        println!("CSV written to {p}");
+    }
+    if let Some(p) = log_out {
+        std::fs::write(&p, log.join("\n"))?;
+        println!("Log written to {p}");
+    }
+    Ok(())
+}
+
+fn cmd_list(db: &Db, as_json: bool) -> AnyResult<()> {
+    ensure_models(db)?;
+    let rows = models::list(db)?;
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    println!("{:<46} {:<10} {:<9} {:>10} {:>8}  {}", "NAME", "ARCH", "QUANT", "SIZE", "CTX", "MEASURED SPEED");
+    for m in rows.iter().filter(|m| !m.is_mmproj) {
+        println!(
+            "{:<46} {:<10} {:<9} {:>10} {:>8}  {}{}",
+            m.file_name.trim_end_matches(".gguf"),
+            m.arch.clone().unwrap_or_default(),
+            m.quant.clone().unwrap_or_default(),
+            gib(m.size_bytes),
+            m.ctx_train.map(|c| c.to_string()).unwrap_or_default(),
+            m.measured_tps.map(|t| format!("{t:.1} tok/s")).unwrap_or_else(|| "not benchmarked".into()),
+            if m.mmproj_path.is_some() { "  [vision]" } else { "" }
+        );
+    }
+    Ok(())
+}
+
+fn cmd_monitor(once: bool, as_json: bool) -> AnyResult<()> {
+    let mut mon = Monitor::new();
+    std::thread::sleep(Duration::from_millis(300));
+    loop {
+        let s = mon.snapshot(None);
+        if as_json {
+            println!("{}", serde_json::to_string(&s)?);
+        } else {
+            println!("CPU {:>5.1}%  RAM {} / {}", s.cpu_percent, gib(s.ram_used), gib(s.ram_total));
+            for g in &s.gpus {
+                let o = |v: Option<f32>, u: &str| v.map(|x| format!("{x:.0}{u}")).unwrap_or_else(|| "n/a".into());
+                println!(
+                    "  {:<36} VRAM {} / {}  shared {} / {}  util {}  temp {}  power {}",
+                    g.name,
+                    g.dedicated_used.map(mib).unwrap_or_else(|| "n/a".into()),
+                    mib(g.dedicated_total),
+                    g.shared_used.map(mib).unwrap_or_else(|| "n/a".into()),
+                    mib(g.shared_total),
+                    o(g.util_percent, "%"),
+                    o(g.temp_c, "C"),
+                    o(g.power_w, "W"),
+                );
+            }
+        }
+        if once {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+fn cmd_config(db: &Db, action: Option<ConfigCmd>) -> AnyResult<()> {
+    match action.unwrap_or(ConfigCmd::Show) {
+        ConfigCmd::Show => {
+            println!("Data directory : {}", paths::data_dir().display());
+            println!("llama-server   : {}", runtime::server_exe(db).map(|p| p.display().to_string()).unwrap_or_else(|e| e.to_string()));
+            println!("Model folders  :");
+            for d in db.model_dirs()? {
+                println!("  {d}");
+            }
+            if let Some(d) = runtime::cached_discovery(db) {
+                println!("Detected llama.cpp installs:");
+                for i in &d.llama {
+                    println!("  {}  [{}]", i.server_exe, i.backends.join(", "));
+                }
+                println!("Ollama         : {}", d.ollama_exe.unwrap_or_else(|| "not found".into()));
+                println!("ComfyUI        : {}", if d.comfyui_dirs.is_empty() { "not found".into() } else { d.comfyui_dirs.join(", ") });
+            }
+        }
+        ConfigCmd::Discover => {
+            let d = runtime::refresh_discovery(db)?;
+            println!("{}", serde_json::to_string_pretty(&d)?);
+        }
+        ConfigCmd::AddDir { path } => {
+            if !std::path::Path::new(&path).is_dir() {
+                return Err(format!("not a folder: {path}").into());
+            }
+            db.add_model_dir(&path)?;
+            let r = models::scan(db)?;
+            println!("Added. {} model file(s) indexed, {} new.", r.found, r.added);
+        }
+        ConfigCmd::RemoveDir { path } => {
+            db.remove_model_dir(&path)?;
+            println!("Removed {path} from the model folders (files untouched).");
+        }
+        ConfigCmd::SetServer { path } => {
+            if !std::path::Path::new(&path).is_file() {
+                return Err(format!("not a file: {path}").into());
+            }
+            db.set_setting(runtime::SETTING_SERVER_EXE, &path)?;
+            println!("llama-server set to {path}");
+        }
+    }
+    Ok(())
+}
+
+fn not_implemented(what: &str, planned: &str) -> AnyResult<()> {
+    eprintln!("`runllama {what}` is not implemented in {} (planned for {planned}).", runllama_core::VERSION);
+    std::process::exit(2);
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let db = match Db::open_default() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("Cannot open the RunLlama database: {e}");
+            std::process::exit(1);
+        }
+    };
+    let res: AnyResult<()> = match cli.cmd {
+        Cmd::Run { model, launch, system } => cmd_run(&db, model, launch, system).await,
+        Cmd::Pull { .. } => not_implemented("pull", "v0.2.0-alpha"),
+        Cmd::List { json } => cmd_list(&db, json),
+        Cmd::Remove { model, delete_file } => (|| -> AnyResult<()> {
+            let m = runtime::resolve_model(&db, &model)?;
+            models::delete(&db, &m.path, delete_file)?;
+            println!("Removed {} from the index{}.", m.file_name, if delete_file { " and deleted the file" } else { " (file kept)" });
+            Ok(())
+        })(),
+        Cmd::Serve { model, launch, host, port, api_key } => cmd_serve(&db, model, launch, host, port, api_key).await,
+        Cmd::Stop => cmd_stop(),
+        Cmd::Benchmark { model, launch, runs, max_tokens, json, csv, log } => {
+            cmd_benchmark(&db, model, launch, runs, max_tokens, json, csv, log).await
+        }
+        Cmd::Image => not_implemented("image", "v0.3.0-alpha"),
+        Cmd::Video => not_implemented("video", "v0.3.0-alpha"),
+        Cmd::Monitor { once, json } => cmd_monitor(once, json),
+        Cmd::Config { action } => cmd_config(&db, action),
+    };
+    // `advisor` is exercised by the desktop app; keep the CLI linked against the same code.
+    let _ = advisor::kv_bytes_per_elem;
+    if let Err(e) = res {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,89 @@
+{
+  "command_line": "D:\\llama\\llama-server.exe -m D:\\llama\\models\\qwen3-4b\\Qwen3-4B-Instruct-2507-Q4_K_M.gguf --host 127.0.0.1 --port 56160 -ngl auto -c 8192 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4",
+  "config": {
+    "max_tokens": 256,
+    "prompt": "Write a detailed, well-structured explanation of how a transformer language model generates text, covering tokenization, embeddings, attention, the feed-forward layers and sampling. Use several paragraphs.",
+    "runs": 3,
+    "warmup": true
+  },
+  "cpu_name": "AMD Ryzen 7 7445HS w/ Radeon 740M Graphics",
+  "hardware": {
+    "cpu_percent_avg": 37.21581268310547,
+    "gpu_dedicated_peak": 4733038592,
+    "gpu_name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "gpu_power_avg": 74.20968627929688,
+    "gpu_power_peak": 75.10600280761719,
+    "gpu_shared_peak": 651431936,
+    "gpu_temp_peak": 62.0,
+    "gpu_util_avg": 95.03030395507812,
+    "gpu_util_peak": 97.0,
+    "proc_cpu_percent_avg": 7.888190269470215,
+    "proc_ram_peak": 3083833344,
+    "proc_vram_dedicated_peak": 3884838912,
+    "proc_vram_shared_peak": 115343360,
+    "samples": 33,
+    "vram_total": 6207569920
+  },
+  "load_ms": 2365,
+  "model_name": "Qwen3-4B-Instruct-2507-Q4_K_M",
+  "model_path": "D:\\llama\\models\\qwen3-4b\\Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+  "n_ctx": 8192,
+  "offloaded_layers": "37/37",
+  "ram_total": 33573208064,
+  "runllama_version": "0.1.0-alpha",
+  "runs": [
+    {
+      "cached_tokens": 3,
+      "context_tokens": 328,
+      "finish_reason": "length",
+      "gen_ms": 4643.706,
+      "gen_tokens": 256,
+      "gen_tps": 54.9130371302576,
+      "prompt_ms": 32.092,
+      "prompt_tokens": 69,
+      "prompt_tps": 2150.0685529103826,
+      "server_timings": true,
+      "total_ms": 4680.2203,
+      "ttft_ms": 36.3573
+    },
+    {
+      "cached_tokens": 7,
+      "context_tokens": 328,
+      "finish_reason": "length",
+      "gen_ms": 4641.767,
+      "gen_tokens": 256,
+      "gen_tps": 54.93597589021594,
+      "prompt_ms": 33.45,
+      "prompt_tokens": 65,
+      "prompt_tps": 1943.198804185351,
+      "server_timings": true,
+      "total_ms": 4695.3718,
+      "ttft_ms": 53.5549
+    },
+    {
+      "cached_tokens": 7,
+      "context_tokens": 328,
+      "finish_reason": "length",
+      "gen_ms": 4656.313,
+      "gen_tokens": 256,
+      "gen_tps": 54.76435969832784,
+      "prompt_ms": 33.693,
+      "prompt_tokens": 65,
+      "prompt_tps": 1929.184103522987,
+      "server_timings": true,
+      "total_ms": 4710.259599999999,
+      "ttft_ms": 53.7878
+    }
+  ],
+  "started_at": "2026-12-04T08:27:38Z",
+  "summary": {
+    "gen_tokens_total": 768,
+    "gen_tps_avg": 54.871124239600455,
+    "gen_tps_max": 54.93597589021594,
+    "gen_tps_min": 54.76435969832784,
+    "prompt_tps_avg": 2007.4838202062401,
+    "runs": 3,
+    "total_ms": 14085.8517,
+    "ttft_ms_avg": 47.900000000000006
+  }
+}
