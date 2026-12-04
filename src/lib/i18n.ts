@@ -462,6 +462,9 @@ const T = {
   pool_err_busy_loading: ["另一個模型正在載入或卸載，請等它完成再同時載入。", "另一个模型正在加载或卸载，请等它完成再同时加载。", "Another model is loading or unloading; wait for it to finish."],
   pool_err_already_main: ["這個模型已經是目前的主要模型。", "这个模型已经是当前的主要模型。", "This model is already the main model."],
   pool_err_full: ["最多只能同時載入 3 個額外模型。", "最多只能同时加载 3 个额外模型。", "At most 3 extra models can be loaded."],
+  chat_vision_unload: ["卸載視覺模組", "卸载视觉模块", "Unload vision"],
+  chat_vision_unload_hint: ["視覺模組佔用顯示卡記憶體，可能讓部分模型權重移到 CPU 而變慢。卸載後模型會重新載入一次；之後再傳圖片時會自動載回。", "视觉模块占用显存，可能让部分模型权重移到 CPU 而变慢。卸载后模型会重新加载一次；之后再发图片时会自动加载回来。", "The projector takes VRAM and can push model weights to the CPU, which is slower. Unloading reloads the model once; it comes back automatically when you send an image."],
+  chat_vision_unloading: ["正在卸載視覺模組（模型會重新載入一次）…", "正在卸载视觉模块（模型会重新加载一次）…", "Unloading the vision projector (the model reloads once)…"],
 } as const;
 
 export type TKey = keyof typeof T;

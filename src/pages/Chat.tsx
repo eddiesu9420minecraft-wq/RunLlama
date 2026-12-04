@@ -97,6 +97,8 @@ export default function Chat() {
   const { t, models, model, server: mainServer, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor, pool } = useStore();
   /** Model path of an extra model (loaded next to the main one) this chat talks to; null = the main model. */
   const [target, setTarget] = useState<string | null>(null);
+  /** Model path whose projector was added on demand in this session (it was left out to keep speed). */
+  const [visionAdded, setVisionAdded] = useState<string | null>(null);
   const extraState = target ? pool.find((p) => p.model_path === target) ?? null : null;
   const server = target ? (extraState?.phase === "ready" ? extraState.info : null) : mainServer;
   // The extra model was unloaded: fall back to the main model.
@@ -207,6 +209,7 @@ export default function Chat() {
         setBusy(true);
         toast(t("chat_vision_loading"));
         const ok = await loadModel({ ...server.params, vision: "gpu", api_key: null }) && await waitForVision(server.model_path);
+        if (ok) setVisionAdded(server.model_path);
         setBusy(false);
         if (!ok) {
           toast(t("chat_vision_failed"), "error");
@@ -483,6 +486,13 @@ export default function Chat() {
               <div className="meter"><i style={{ width: `${pct(ctxTokens, server.n_ctx)}%` }} /></div>
               <span>{int(ctxTokens ?? 0)} / {int(server.n_ctx)}</span>
             </div>
+          )}
+          {!target && server && visionAdded === server.model_path && server.multimodal && (
+            <button className="btn ghost sm" title={t("chat_vision_unload_hint")} disabled={busy} onClick={() => {
+              setVisionAdded(null);
+              toast(t("chat_vision_unloading"));
+              void loadModel({ ...server.params, vision: "defer", api_key: null });
+            }}>{t("chat_vision_unload")}</button>
           )}
           {selectedPath && <button className="btn ghost icon" title={t("models_settings")} onClick={() => setLaunchFor(selectedPath)}><SlidersHorizontal size={15} /></button>}
           <button className="btn ghost icon" title={t("log_title")} onClick={() => setLogOpen(true)}><ScrollText size={15} /></button>
