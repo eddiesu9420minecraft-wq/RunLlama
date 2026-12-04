@@ -1,0 +1,56 @@
+# RunLlama 開發進度（接續用）
+
+> 給下一個工作階段：先讀這份文件，再讀 `docs/DEVLOG.md`（詳細測試紀錄）。
+> 規則：未經實測不得標記完成；不得捏造測試結果；每完成一個階段就 commit；未經使用者同意不得發布正式版本。
+> 授權：MIT（已由使用者選定）。保留橘色品牌風格。
+
+## 目前狀態
+
+- 版本：`0.1.0-alpha`（未發布）
+- 最後更新：2026-12-04
+- 建置：`npm run tauri build`（桌面版 `target/release/runllama-desktop.exe`、安裝檔 `target/release/bundle/nsis/`）、`cargo build --release -p runllama-cli`（`runllama.exe`）
+- 測試建置：`node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --features automation`，以環境變數 `RUNLLAMA_CDP_PORT=9333` 啟動後可用 DevTools Protocol 自動操作（腳本放在工作階段暫存區，未納入 repo）
+- 開發機 PATH 有一筆 `C:\Program Files\GitHub CLI"`（多一個引號），在 PowerShell 先執行 `$env:PATH = ($env:PATH -replace '"','')` 才能呼叫 node
+
+## 需求佇列（使用者 2026-12-04 指定的順序）
+
+| 階段 | 內容 | 狀態 |
+|---|---|---|
+| P0 | 核心 Bug：多模型同時載入、視覺模型載入、圖片/文字/檔案上傳、載入/卸載/切換的記憶體釋放、思考內容串流解析、多模型連接埠衝突、VRAM/RAM 不足防護 | 進行中 |
+| Gateway | 內網 API Gateway：`sk-` API Key（雜湊儲存、權限、期限）、用量統計（SQLite、圖表、CSV/JSON）、用量限制（各時間窗、RPM/TPM/並行、429 + Retry-After） | 未開始 |
+| P1 | llama.cpp 管理中心：偵測、從官方 GitHub Releases 下載安裝（驗證完整性）、多版本共存/更新/降級/移除、匯入自編譯版本、啟停服務、日誌 | 未開始 |
+| P2 | Hugging Face 模型中心：搜尋/排序/篩選、相容性估算、下載佇列（續傳、分片 GGUF、mmproj、容量檢查、完整性驗證）、Token 安全儲存 | 未開始 |
+| P3 | UI：預設 120%、80–200% 全域縮放、聊天正文 18px、Noto Sans TC、高 DPI、增量渲染 | 未開始 |
+| P4 | 驗收：真實模型、多模型、視覺、llama.cpp 安裝/更新/回滾、HF 下載中斷恢復、修改前後資源占用與速度比較 | 未開始 |
+
+## Gateway 路由規範（使用者指定，2026-12-04）
+
+- Base URL `http://<IP>:<PORT>/api/v1`，預設埠 8080（可自訂），預設只監聽 127.0.0.1。
+- 推理 API 相容 OpenAI SDK；`Authorization: Bearer sk-...`。
+- 用量查詢、剩餘額度、重置時間。
+- 內網存取必須手動啟用並設定 API Key；跨裝置建議 HTTPS（API Key 不明文傳輸）。
+- 管理端點獨立：`/api/admin/v1`，需要管理員權限。
+- API 管理中心：一鍵複製 Base URL、API Key、呼叫範例。
+- 未來 XAgent、PikaraScienceStudio、RunX IDE 統一使用此 API。
+- 永久免費：沒有付款、充值、訂閱或付費解鎖。
+
+## P0 調查結果（根因）
+
+| 問題 | 根因（已確認的證據） | 狀態 |
+|---|---|---|
+| 視覺模型無法載入 | 使用者 16:43 才把 Qwen3.6-35B-A3B 的 `mmproj-F16.gguf` 放進資料夾，但模型索引只在程式啟動時掃描（16:34），索引裡沒有這個 mmproj，載入時就不帶 `--mmproj`，模型變成純文字、圖片被拒收。 | 修復中 |
+| 無法上傳圖片與檔案 | (1) Tauri 預設攔截拖放，網頁收不到拖進來的檔案；(2) 不支援貼上圖片；(3) WebP 在選單中可選，但 llama.cpp 的圖片解碼器（stb_image）不支援 WebP；(4) 文字檔一律用 UTF-8 讀取，Big5 等編碼會亂碼；PDF/DOCX 不支援；(5) 沒載入模型時附件按鈕停用；非視覺模型直接拒收圖片。 | 修復中 |
+| 記憶體釋放 | 正常關閉視窗時 llama-server 會結束（實測：顯存 5426 → 1160 MiB）。但 RunLlama 被強制結束或崩潰時，llama-server 會留在背景並持續占用顯存，要等下次啟動才清除，且只記錄一個 PID。 | 修復中 |
+| 思考內容串流解析 | 使用者資料庫中 12 則回覆都沒有 `<think>` 標籤混入正文（伺服器端已拆出 `reasoning_content`）。前端只在正文「開頭」是 `<think>` 時才拆分；遇到標籤被切成兩段、缺少開頭標籤（只有 `</think>`）等情況會把思考內容顯示成正文。 | 修復中 |
+| 無法同時載入多個模型 | 架構限制：`ModelManager` 只管理一個 llama-server，載入新模型會先關掉舊的。 | 待修 |
+| 連接埠衝突 | 目前只有一個實例。多實例時 `free_port()` 綁定後釋放再交給 llama-server，兩個同時載入可能拿到同一個埠；指定固定埠時也沒有檢查是否被其他實例占用。 | 待修 |
+| VRAM/RAM 不足導致崩潰 | 尚未實測。llama.cpp 的 `--fit` 會依剩餘顯存配置層數；RAM 沒有任何載入前檢查。 | 待修 |
+
+## 已完成（含實測）
+
+- 階段 1 全部功能，見 `docs/DEVLOG.md`。
+- 單一模型的背景載入、狀態同步、取消、失敗重試（2026-12-04，已實測）。
+
+## 下一步
+
+依上表 P0 順序逐項修復，每項實測與回歸測試後 commit，並更新本文件。

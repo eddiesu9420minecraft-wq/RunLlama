@@ -13,6 +13,7 @@ pub mod gguf;
 pub mod hardware;
 pub mod models;
 pub mod paths;
+pub mod procjob;
 pub mod runtime;
 pub mod server;
 

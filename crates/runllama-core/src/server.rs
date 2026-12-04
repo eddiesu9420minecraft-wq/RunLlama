@@ -417,6 +417,14 @@ impl Inner {
         self.changed.send_replace(st.seq);
     }
 
+    fn push_log(&self, line: &str) {
+        let mut l = self.log.lock().unwrap();
+        if l.len() >= LOG_CAPACITY {
+            l.pop_front();
+        }
+        l.push_back(line.to_string());
+    }
+
     fn log_tail(&self, n: usize) -> Vec<String> {
         let log = self.log.lock().unwrap();
         log.iter().skip(log.len().saturating_sub(n)).cloned().collect()
@@ -773,6 +781,9 @@ async fn run_load(inner: Arc<Inner>, job: LoadJob) {
             return inner.fail(generation, f);
         }
     };
+    if !crate::procjob::adopt(&child) {
+        inner.push_log("[RunLlama] warning: could not tie llama-server to RunLlama; it may keep running if RunLlama crashes");
+    }
     if let Some(o) = child.stdout.take() {
         inner.spawn_reader(o, generation);
     }
