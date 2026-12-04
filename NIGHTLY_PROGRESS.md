@@ -24,7 +24,7 @@
 | 5 | `ssd://` 持久化儲存 | 完成，已實測（單元測試 + GUI 搬移） | d4e955d |
 | 6 | 更新後舊版 EXE 殘留清理 | 完成，已實測（單元測試 + 模擬安裝資料夾 GUI） | 02d6f82 |
 | 7 | AutoTune（含 64 位元 token 統計） | 完成 | 見下方 commit |
-| 8 | Rust 推論引擎 | 未開始 | |
+| 8 | Rust 推論引擎（正確性優先） | 實驗性完成（只有 CLI） | 見下方 commit；`docs/RUST_ENGINE.md` |
 | 9 | Agent、MCP、創作功能 | 未開始 | |
 | 10 | 整體測試、效能驗收、更新日誌 | 未開始 | |
 
@@ -89,3 +89,13 @@ otepad.exe`）被拒絕。
   - 載入磁碟讀取量是整個磁碟區的讀取量（llama.cpp 以 mmap 載入，行程 I/O 計數看不到），模型已在系統快取時會是 0 MB，介面上有說明。
   - 64 位元 token 統計：File Engine 的 Chunk/Hit/Excerpt token 數與文件行數改為 u64；新增測試確認 50 億可正確存取資料庫。
   - 未測：大型模型（35B MoE）上的 AutoTune（每組重新載入約 9 秒，全部約 2–3 分鐘，未在夜間模式執行以免長時間高負載）；部分 GPU 卸載的模型。
+- Rust 推論引擎（`crates/runllama-core/src/engine/`，CLI：`runllama engine`；詳見 `docs/RUST_ENGINE.md`）：
+  - 支援：GGUF 完整讀取（所有長度與偏移都做邊界檢查）、F32/F16/BF16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q4_K/Q5_K/Q6_K、SentencePiece 分詞器、llama 架構、貪婪生成、逐步評分。
+  - 分詞器：llama.cpp 自帶的 SPM 測試集 47/47 完全一致。
+  - 前向計算（stories15M Q8_0/Q6_K，用 llama.cpp 的貪婪結果逐步比對，共 288 步）：
+    - 首選 token 一致 285–286/288。平均 |Δ log-prob| 為 0.0105–0.0121。
+    - llama.cpp 自己 CPU 和 GPU 設定之間的差異是 0.0145–0.0152，所以 Rust 引擎的差異在 llama.cpp 自身的變動範圍內。
+    - 不一致的位置都是 llama.cpp 自己前兩名差距小於 0.12 的近似平手。
+  - 損壞檔案測試：66 個損壞的模型副本，沒有任何一個造成崩潰。
+  - 速度（CPU，15M 模型）：生成 605–622 tok/s，llama.cpp 為 2156–2409 tok/s（約慢 3.5–4 倍）；提示處理慢約 15 倍（尚未批次處理）。
+  - 未做：其他架構、BPE 分詞器、GPU、mmap、非貪婪取樣；未在大於 25 MB 的模型上測試（本機沒有 llama 架構的大模型，夜間模式也不下載大型模型）。

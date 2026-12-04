@@ -12,6 +12,7 @@ pub mod bench;
 pub mod chat;
 pub mod cleanup;
 pub mod db;
+pub mod engine;
 pub mod fileengine;
 pub mod gguf;
 pub mod hardware;

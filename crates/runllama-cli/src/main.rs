@@ -110,6 +110,31 @@ enum Cmd {
     Image,
     /// Video generation (not implemented in this version)
     Video,
+    /// Experimental: generate with the built-in Rust engine (CPU, greedy, llama architecture only)
+    Engine {
+        /// Model file or name in the library
+        model: String,
+        #[arg(long, short = 'p', default_value = "Once upon a time")]
+        prompt: String,
+        /// Tokens to generate
+        #[arg(long, short = 'n', default_value_t = 64)]
+        n: usize,
+        /// CPU threads (0 = physical cores)
+        #[arg(long, short = 't', default_value_t = 0)]
+        threads: usize,
+        /// Print token ids and timing as JSON
+        #[arg(long)]
+        json: bool,
+        /// Score instead of generating: comma-separated prompt token ids
+        #[arg(long)]
+        score_prompt: Option<String>,
+        /// With --score-prompt: comma-separated continuation token ids to force
+        #[arg(long)]
+        score_forced: Option<String>,
+        /// Only tokenize --prompt and print the ids (works with vocab-only files)
+        #[arg(long)]
+        tokenize: bool,
+    },
     /// Show live hardware usage
     Monitor {
         /// Print one sample and exit
@@ -565,6 +590,18 @@ async fn main() {
         }
         Cmd::Image => not_implemented("image", "v0.3.0-alpha"),
         Cmd::Video => not_implemented("video", "v0.3.0-alpha"),
+        Cmd::Engine { model, prompt, n, threads, json, score_prompt, score_forced, tokenize } => {
+            if tokenize {
+                (|| -> AnyResult<()> {
+                    let g = runllama_core::engine::gguf::Gguf::open(std::path::Path::new(&model))?;
+                    let t = runllama_core::engine::tokenizer::Tokenizer::from_gguf(&g)?;
+                    println!("{}", json!(t.encode(&prompt)));
+                    Ok(())
+                })()
+            } else {
+                cmd_engine(&db, model, prompt, n, threads, json, score_prompt.map(|p| (p, score_forced.unwrap_or_default())))
+            }
+        }
         Cmd::Monitor { once, json } => cmd_monitor(once, json),
         Cmd::Config { action } => cmd_config(&db, action),
     };
@@ -574,4 +611,52 @@ async fn main() {
         eprintln!("Error: {e}");
         std::process::exit(1);
     }
+}
+
+fn cmd_engine(db: &Db, model: String, prompt: String, n: usize, threads: usize, json: bool, score: Option<(String, String)>) -> AnyResult<()> {
+    use runllama_core::engine::Model;
+    let path = if std::path::Path::new(&model).is_file() {
+        std::path::PathBuf::from(&model)
+    } else {
+        std::path::PathBuf::from(runtime::resolve_model(db, &model)?.path)
+    };
+    let threads = if threads == 0 { runllama_core::autotune::physical_cores().max(1) } else { threads };
+    let t0 = std::time::Instant::now();
+    let m = Model::load(&path, threads)?;
+    let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if let Some((p, f)) = score {
+        let ids = |s: &str| -> AnyResult<Vec<u32>> { s.split(',').filter(|x| !x.trim().is_empty()).map(|x| Ok(x.trim().parse::<u32>()?)).collect() };
+        let steps = m.score(&ids(&p)?, &ids(&f)?, 5)?;
+        let v: Vec<_> = steps.iter().map(|(top, lp)| json!({ "top": top, "forced_logprob": lp })).collect();
+        println!("{}", json!({ "steps": v }));
+        return Ok(());
+    }
+    if !json {
+        eprintln!("[Rust engine, experimental] {} layers, {} embd, {} threads, loaded in {:.0} ms", m.cfg.n_layer, m.cfg.n_embd, threads, load_ms);
+        print!("{prompt}");
+    }
+    let mut pending: Vec<u8> = Vec::new();
+    let (ids, out, st) = m.generate(&prompt, n, 0, |_, b| {
+        if json {
+            return;
+        }
+        pending.extend_from_slice(b);
+        // Print whole UTF-8 characters only.
+        let ok = match std::str::from_utf8(&pending) {
+            Ok(_) => pending.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if ok > 0 {
+            print!("{}", String::from_utf8_lossy(&pending[..ok]));
+            pending.drain(..ok);
+            let _ = std::io::stdout().flush();
+        }
+    })?;
+    if json {
+        println!("{}", json!({ "prompt_ids": ids, "ids": out, "text": m.tok.decode(&out), "load_ms": load_ms, "stats": st, "pp_tps": st.pp_tps(), "tg_tps": st.tg_tps(), "threads": threads }));
+    } else {
+        println!();
+        eprintln!("prompt {} tok, {:.1} tok/s | gen {} tok, {:.1} tok/s", st.prompt_tokens, st.pp_tps(), st.gen_tokens, st.tg_tps());
+    }
+    Ok(())
 }
