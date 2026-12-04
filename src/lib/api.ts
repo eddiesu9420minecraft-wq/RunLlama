@@ -71,7 +71,10 @@ export interface ChatStats {
   ttft_ms: number | null; total_ms: number; prompt_tokens: number | null; prompt_ms: number | null; prompt_tps: number | null;
   gen_tokens: number | null; gen_ms: number | null; gen_tps: number | null; cached_tokens: number | null;
   context_tokens: number | null; finish_reason: string | null; server_timings: boolean;
+  /** Attached documents too long to send whole: how they were cut down, and the parts sent. */
+  doc_mode?: "retrieved" | "head"; doc_sources?: string[]; doc_tokens?: [number, number];
 }
+export interface DocContext { mode: "full" | "retrieved" | "head"; total_tokens: number; used_tokens: number; prompt: string; sources: string[]; failed: string[] }
 export type ChatEvent = { type: "content"; text: string } | { type: "reasoning"; text: string };
 export interface ChatReply { content: string; reasoning: string; stats: ChatStats; cancelled: boolean }
 
@@ -176,6 +179,8 @@ export const api = {
   modelsList: () => invoke<ModelRow[]>("models_list"),
   modelsScan: () => invoke<ScanReport>("models_scan"),
   attachmentsRead: (paths: string[]) => invoke<AttachResult>("attachments_read", { paths }),
+  docContext: (docs: { id: string; name: string; mime: string }[], query: string, budget: number) =>
+    invoke<DocContext>("doc_context", { docs, query, budget }),
   attachmentBytes: (name: string, bytes: Uint8Array) =>
     invoke<AttachResult>("attachment_bytes", bytes, { headers: { "x-name": encodeURIComponent(name) } }),
   attachmentPayload: (id: string) => invoke<string>("attachment_payload", { id }),

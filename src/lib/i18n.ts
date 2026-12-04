@@ -517,6 +517,9 @@ const T = {
   at_applied: ["已儲存為這個模型的啟動設定。", "已保存为这个模型的启动设置。", "Saved as this model's launch settings."],
   at_err_pool: ["請先卸載同時載入的其他模型，否則它們會影響測量結果。", "请先卸载同时加载的其他模型，否则它们会影响测量结果。", "Unload the models loaded alongside first; they would skew the measurements."],
   at_note: ["數字為實測，會受當下其他程式（例如影片播放）影響；差距在 1–2% 內通常屬於誤差。", "数字为实测，会受当下其他程序（例如视频播放）影响；差距在 1–2% 内通常属于误差。", "Measured numbers; other programs running at the time (e.g. video) affect them. Differences within 1–2% are usually noise."],
+  chat_doc_retrieved: ["文件過長：依問題送出 {n} 段（{used} / {total} tokens）", "文件过长：按问题发送 {n} 段（{used} / {total} tokens）", "Long documents: {n} matching parts sent ({used} / {total} tokens)"],
+  chat_doc_head: ["文件過長且問題沒有可搜尋的字詞：只送出開頭 {n} 段（{used} / {total} tokens）", "文件过长且问题没有可搜索的词：只发送开头 {n} 段（{used} / {total} tokens）", "Long documents and no searchable words in the question: the first {n} parts sent ({used} / {total} tokens)"],
+  chat_doc_failed: ["無法讀取文件：{list}", "无法读取文件：{list}", "Could not read documents: {list}"],
 } as const;
 
 export type TKey = keyof typeof T;

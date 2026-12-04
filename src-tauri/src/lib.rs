@@ -700,6 +700,22 @@ struct AttachResult {
     refused: Vec<attach::Refused>,
 }
 
+/// Indexes a conversation's text attachments (cached by content hash) and
+/// returns what to send with the latest question: nothing extra when they fit
+/// in `budget` tokens, otherwise the matching parts with source labels.
+#[tauri::command(async)]
+async fn doc_context(state: State<'_, AppState>, docs: Vec<runllama_core::fileengine::ContextDoc>, query: String, budget: u64) -> R<runllama_core::fileengine::DocContext> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let reg = runllama_core::fileengine::ParserRegistry::default();
+        let dir = attach::store_dir();
+        db.fe_context(&reg, "app", &docs, |id| attach::original(&dir, id), &query, budget.clamp(256, 1 << 22))
+    })
+    .await
+    .map_err(e)?
+    .map_err(e)
+}
+
 /// Reads files picked or dropped in Chat into the attachment store. The
 /// content decides the type, not the extension. Nothing in a file is executed.
 #[tauri::command(async)]
@@ -1220,6 +1236,7 @@ pub fn run() {
             bench_export,
             save_text_file,
             attachments_read,
+            doc_context,
             attachment_bytes,
             attachment_payload,
             attachment_original,

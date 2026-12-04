@@ -629,6 +629,106 @@ fn excerpt(doc: DocInfo, page: Option<u32>, lines: Vec<(u32, String)>, last_line
     Excerpt { doc, page, line_start: start, line_end: end, last_line, text, tokens: tokens as u64, truncated }
 }
 
+/// A chat attachment to use as context.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContextDoc {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+}
+
+/// What to send with a chat message for its attached documents.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct DocContext {
+    /// `full`: everything fits, send the documents whole (as before).
+    /// `retrieved`: the parts that match the question. `head`: the question has
+    /// no searchable words or nothing matched, so the start of each document.
+    pub mode: String,
+    pub total_tokens: u64,
+    pub used_tokens: u64,
+    /// Text to append to the latest user message (empty for `full`).
+    pub prompt: String,
+    /// Source labels of the parts included, in the order sent.
+    pub sources: Vec<String>,
+    /// Documents that could not be read or indexed.
+    pub failed: Vec<String>,
+}
+
+impl Db {
+    /// Picks what of `docs` fits into `budget` tokens for a question.
+    /// Indexing is cached by content hash, so only the first call per file parses it.
+    pub fn fe_context(
+        &self,
+        reg: &ParserRegistry,
+        owner: &str,
+        docs: &[ContextDoc],
+        load: impl Fn(&str) -> Result<Vec<u8>>,
+        query: &str,
+        budget: u64,
+    ) -> Result<DocContext> {
+        let mut ctx = DocContext::default();
+        let mut ready: Vec<DocInfo> = Vec::new();
+        for d in docs {
+            let info = load(&d.id).and_then(|b| self.fe_add(reg, owner, &d.id, &d.name, &d.mime, &b));
+            match info {
+                Ok(i) if i.status == "ready" => {
+                    if !ready.iter().any(|r| r.id == i.id) {
+                        ctx.total_tokens += i.tokens;
+                        ready.push(i);
+                    }
+                }
+                Ok(i) => ctx.failed.push(format!("{}: {}", d.name, i.error.unwrap_or(i.status))),
+                Err(e) => ctx.failed.push(format!("{}: {e}", d.name)),
+            }
+        }
+        if ready.is_empty() || ctx.total_tokens <= budget {
+            ctx.mode = "full".into();
+            return Ok(ctx);
+        }
+        let ids: Vec<String> = ready.iter().map(|d| d.id.clone()).collect();
+        let order = |id: &str| ids.iter().position(|x| x == id).unwrap_or(usize::MAX);
+        // (doc order, seq, label, text, tokens)
+        let mut picked: Vec<(usize, u32, String, String, u64)> = Vec::new();
+        for h in self.fe_search(owner, Some(&ids), query, 200)? {
+            if ctx.used_tokens + h.tokens > budget {
+                continue;
+            }
+            ctx.used_tokens += h.tokens;
+            picked.push((order(&h.doc_id), h.seq, h.source(), h.text, h.tokens));
+        }
+        ctx.mode = "retrieved".into();
+        if picked.is_empty() {
+            ctx.mode = "head".into();
+            let share = budget / ready.len() as u64;
+            for (di, d) in ready.iter().enumerate() {
+                let mut used = 0;
+                for c in self.fe_chunks(&d.id)? {
+                    if used + c.tokens > share {
+                        break;
+                    }
+                    used += c.tokens;
+                    picked.push((di, c.seq, source_label(&d.name, c.page, c.line_start, c.line_end), c.text, c.tokens));
+                }
+                ctx.used_tokens += used;
+            }
+        }
+        picked.sort_by_key(|p| (p.0, p.1));
+        let intro = if ctx.mode == "retrieved" {
+            "The attached documents are too long to include in full. These are the parts that best match the question."
+        } else {
+            "The attached documents are too long to include in full. This is the beginning of each document."
+        };
+        let mut prompt = format!("{intro} When you use them, cite the source label in brackets, e.g. [{}].\n\n", picked.first().map(|p| p.2.as_str()).unwrap_or(""));
+        for p in &picked {
+            prompt.push_str(&wrap_untrusted(&p.2, &p.3));
+            prompt.push_str("\n\n");
+            ctx.sources.push(p.2.clone());
+        }
+        ctx.prompt = prompt.trim_end().to_string();
+        Ok(ctx)
+    }
+}
+
 /// Words (ASCII and other alphabets) of two or more letters, and CJK bigrams.
 pub fn query_terms(q: &str) -> Vec<String> {
     let q = q.to_lowercase();
@@ -691,6 +791,50 @@ mod tests {
     fn id(s: &str) -> String {
         use sha2::Digest;
         sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn context_sends_whole_small_documents_and_retrieves_from_large_ones() {
+        let db = db();
+        let reg = ParserRegistry::default();
+        let small = "A short note about llamas.\n".to_string();
+        let mut big = String::new();
+        for i in 1..=4000 {
+            if i == 3210 {
+                big.push_str("The secret launch code word is pomegranate and it is stored offline.\n");
+            } else {
+                big.push_str(&format!("Line {i}: ordinary filler text about weather and gardens.\n"));
+            }
+        }
+        let files = [(id("small"), "note.txt", small), (id("big"), "manual.txt", big)];
+        let docs: Vec<ContextDoc> = files.iter().map(|(i, n, _)| ContextDoc { id: i.clone(), name: n.to_string(), mime: "text/plain".into() }).collect();
+        let load = |want: &str| -> Result<Vec<u8>> { Ok(files.iter().find(|f| f.0 == want).unwrap().2.clone().into_bytes()) };
+
+        let full = db.fe_context(&reg, "app", &docs[..1], load, "llamas", 4000).unwrap();
+        assert_eq!(full.mode, "full");
+        assert!(full.prompt.is_empty());
+
+        let r = db.fe_context(&reg, "app", &docs, load, "Where is the pomegranate code word stored?", 1500).unwrap();
+        assert_eq!(r.mode, "retrieved");
+        assert!(r.total_tokens > 1500 && r.used_tokens <= 1500, "{} / {}", r.used_tokens, r.total_tokens);
+        assert!(r.prompt.contains("pomegranate"));
+        assert!(r.sources.iter().any(|s| s.starts_with("manual.txt L") && {
+            let (a, b) = s.trim_start_matches("manual.txt L").split_once('-').unwrap();
+            a.parse::<u32>().unwrap() <= 3210 && b.parse::<u32>().unwrap() >= 3210
+        }), "{:?}", r.sources);
+        assert!(r.prompt.contains("<document source=\"manual.txt L"));
+
+        // No searchable words: the start of each document instead.
+        let h = db.fe_context(&reg, "app", &docs, load, "?!", 1500).unwrap();
+        assert_eq!(h.mode, "head");
+        assert!(h.sources.iter().any(|s| s.starts_with("manual.txt L1-")));
+        assert!(h.used_tokens <= 1500);
+
+        // A file that cannot be read is reported, not fatal.
+        let bad = [ContextDoc { id: id("missing"), name: "gone.txt".into(), mime: "text/plain".into() }];
+        let r = db.fe_context(&reg, "app", &bad, |_| Err(Error::Invalid("not found".into())), "x", 100).unwrap();
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(r.mode, "full");
     }
 
     #[test]
