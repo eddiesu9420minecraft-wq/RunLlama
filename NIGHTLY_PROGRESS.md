@@ -23,7 +23,7 @@
 | 4 | 上傳與 mmproj 動態載入 | 動態載入與卸載完成，已實測；常駐與動態比較見 `docs/VISION_MODES.md`；File Engine 尚未接入聊天 | c9bc9df、19a35ad |
 | 5 | `ssd://` 持久化儲存 | 完成，已實測（單元測試 + GUI 搬移） | d4e955d |
 | 6 | 更新後舊版 EXE 殘留清理 | 完成，已實測（單元測試 + 模擬安裝資料夾 GUI） | 02d6f82 |
-| 7 | AutoTune | 未開始 | |
+| 7 | AutoTune（含 64 位元 token 統計） | 完成 | 見下方 commit |
 | 8 | Rust 推論引擎 | 未開始 | |
 | 9 | Agent、MCP、創作功能 | 未開始 | |
 | 10 | 整體測試、效能驗收、更新日誌 | 未開始 | |
@@ -80,3 +80,12 @@
 otepad.exe`）被拒絕。
     - 確認對話框列出檔案；清理後重新掃描為空。
   - 未測：真實的 NSIS 版本升級流程（目前只有 0.1.0 一個安裝版本）。
+- AutoTune（`crates/runllama-core/src/autotune.rs`、`src/components/AutoTune.tsx`，位在「效能測試」頁）：
+  - 只試不改變輸出的設定：目前設定、Flash Attention 開/關、ubatch 512/1024/2048、執行緒數 = 實體核心數。不改 ctx、KV 量化或模型量化。
+  - 每組實際載入並量測：pp（約 786 token 的長提示）、tg（2 次 × 128 token，seed 42）、TTFT、載入時間、載入時的磁碟讀取量、VRAM/RAM 峰值、CPU/GPU 使用率。
+  - 選擇方式：tg 最高；tg 差距在 1% 以內時比 pp。
+  - GUI 實測（Qwen3.5-4B Q4_K_M，ctx 4096，共 50 秒）：6 組都成功，選出 ubatch-1024（tg 54.15，pp 2619，目前設定為 54.14 / 2406）；結束後模型狀態為閒置，不會留下載入中的模型。
+  - 修正：第一次實測 6 組裡有 2 組在生成請求時出現「error sending request」，llama-server 日誌顯示請求根本沒有送達（沒有崩潰）。原因是重用了伺服器剛關閉的 keep-alive 連線。改為：送出前就失敗的請求重試一次（只要收到任何回應都不重試），並把閒置連線保留時間縮短為 4 秒。之後連續 3 輪共 6 組、加上完整 6 組，全部成功。
+  - 載入磁碟讀取量是整個磁碟區的讀取量（llama.cpp 以 mmap 載入，行程 I/O 計數看不到），模型已在系統快取時會是 0 MB，介面上有說明。
+  - 64 位元 token 統計：File Engine 的 Chunk/Hit/Excerpt token 數與文件行數改為 u64；新增測試確認 50 億可正確存取資料庫。
+  - 未測：大型模型（35B MoE）上的 AutoTune（每組重新載入約 9 秒，全部約 2–3 分鐘，未在夜間模式執行以免長時間高負載）；部分 GPU 卸載的模型。

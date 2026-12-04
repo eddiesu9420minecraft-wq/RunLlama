@@ -215,7 +215,7 @@ pub struct Chunk {
     /// Nearest Markdown heading, or the CSV header row.
     pub heading: Option<String>,
     pub text: String,
-    pub tokens: u32,
+    pub tokens: u64,
 }
 
 /// Splits a parsed document into chunks of about [`CHUNK_TOKENS`] tokens that
@@ -240,7 +240,7 @@ pub fn chunk(parsed: &Parsed) -> Vec<Chunk> {
                     line_end: end,
                     heading: h.clone(),
                     text: std::mem::take(buf),
-                    tokens: *toks as u32,
+                    tokens: *toks as u64,
                 });
             }
             buf.clear();
@@ -295,7 +295,7 @@ pub struct DocInfo {
     pub size: u64,
     pub kind: Option<String>,
     pub pages: Option<u32>,
-    pub lines: u32,
+    pub lines: u64,
     pub chars: u64,
     /// Estimated tokens of the whole document.
     pub tokens: u64,
@@ -359,11 +359,11 @@ impl Db {
                 }
                 let chars: usize = p.pages.iter().flatten().map(|l| l.chars().count() + 1).sum();
                 let lines: usize = p.pages.iter().map(|x| x.len()).sum();
-                let tokens: u64 = chunks.iter().map(|c| c.tokens as u64).sum();
+                let tokens: u64 = chunks.iter().map(|c| c.tokens).sum();
                 tx.execute(
                     "INSERT OR REPLACE INTO fe_index(id, kind, parser, parser_version, pages, lines, chars, tokens, chunks, status, error, indexed_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'ready', NULL, ?10)",
-                    params![id, p.kind, pid, ver, p.paginated.then_some(p.pages.len() as u32), lines as u32, chars as u64, tokens, chunks.len() as u32, crate::db::now()],
+                    params![id, p.kind, pid, ver, p.paginated.then_some(p.pages.len() as u64), lines as u64, chars as u64, tokens, chunks.len() as u32, crate::db::now()],
                 )?;
             }
             Err(e) => {
@@ -558,7 +558,7 @@ fn row_to_info(r: &rusqlite::Row) -> rusqlite::Result<DocInfo> {
         size: r.get::<_, i64>(3)? as u64,
         kind: r.get(4)?,
         pages: r.get(5)?,
-        lines: r.get::<_, Option<u32>>(6)?.unwrap_or(0),
+        lines: r.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u64,
         chars: r.get::<_, Option<i64>>(7)?.unwrap_or(0) as u64,
         tokens: r.get::<_, Option<i64>>(8)?.unwrap_or(0) as u64,
         chunks: r.get::<_, Option<u32>>(9)?.unwrap_or(0),
@@ -577,7 +577,7 @@ pub struct Hit {
     pub heading: Option<String>,
     pub seq: u32,
     pub score: f64,
-    pub tokens: u32,
+    pub tokens: u64,
     pub text: String,
 }
 
@@ -605,7 +605,7 @@ pub struct Excerpt {
     pub last_line: u32,
     /// Lines prefixed with their numbers, cut to [`MAX_TOOL_TOKENS`].
     pub text: String,
-    pub tokens: u32,
+    pub tokens: u64,
     pub truncated: bool,
 }
 
@@ -626,7 +626,7 @@ fn excerpt(doc: DocInfo, page: Option<u32>, lines: Vec<(u32, String)>, last_line
         end = *n;
         text.push_str(&row);
     }
-    Excerpt { doc, page, line_start: start, line_end: end, last_line, text, tokens: tokens as u32, truncated }
+    Excerpt { doc, page, line_start: start, line_end: end, last_line, text, tokens: tokens as u64, truncated }
 }
 
 /// Words (ASCII and other alphabets) of two or more letters, and CJK bigrams.
@@ -762,6 +762,24 @@ mod tests {
         assert!(t.contains(&"pikara".to_string()) && t.contains(&"orange".to_string()) && t.contains(&"budget".to_string()));
         assert!(t.contains(&"預算".to_string()) && t.contains(&"算多".to_string()));
         assert!(!t.contains(&"the".to_string()));
+    }
+
+    #[test]
+    fn token_counts_above_32_bits_survive_the_database() {
+        let db = db();
+        let reg = ParserRegistry::default();
+        let d = id("big");
+        db.fe_add(&reg, "app", &d, "big.txt", "text/plain", b"hello world").unwrap();
+        let big: u64 = 5_000_000_000; // > u32::MAX
+        {
+            let c = db.c();
+            c.execute("UPDATE fe_chunks SET tokens = ?1 WHERE doc_id = ?2", rusqlite::params![big, d]).unwrap();
+            c.execute("UPDATE fe_index SET tokens = ?1, lines = ?1 WHERE id = ?2", rusqlite::params![big, d]).unwrap();
+        }
+        let (info, chunks) = db.fe_all_chunks("app", &d).unwrap();
+        assert_eq!(info.tokens, big);
+        assert_eq!(info.lines, big);
+        assert_eq!(chunks[0].tokens, big);
     }
 
     #[test]

@@ -502,6 +502,21 @@ const T = {
   cl_failed: ["{n} 個檔案正在使用中，未刪除。", "{n} 个文件正在使用中，未删除。", "{n} files are in use and were not removed."],
   cl_old_binary: ["舊版程式", "旧版程序", "old program"],
   cl_leftover: ["更新暫存檔", "更新临时文件", "update leftover"],
+  at_start: ["開始 AutoTune", "开始 AutoTune", "Run AutoTune"],
+  at_intro: ["依序以幾組不影響輸出品質的設定載入模型並實測（Flash Attention、micro-batch、執行緒數）：pp/tg tok/s、TTFT、載入時間、載入時的磁碟讀取量、VRAM、RAM、CPU 與 GPU 使用率。不會改變量化、上下文長度或 KV 類型。約需數分鐘，期間目前的模型會被卸載。", "依次以几组不影响输出质量的设置加载模型并实测（Flash Attention、micro-batch、线程数）：pp/tg tok/s、TTFT、加载时间、加载时的磁盘读取量、VRAM、RAM、CPU 与 GPU 使用率。不会改变量化、上下文长度或 KV 类型。约需数分钟，期间当前的模型会被卸载。", "Loads the model with a few settings that keep the output the same (Flash Attention, micro-batch, threads) and measures each: pp/tg tok/s, TTFT, load time, disk reads while loading, VRAM, RAM, CPU and GPU use. Quantisation, context size and KV type are never changed. Takes a few minutes; the current model is unloaded meanwhile."],
+  at_confirm: ["AutoTune 會先卸載目前的模型，要繼續嗎？", "AutoTune 会先卸载当前的模型，要继续吗？", "AutoTune unloads the current model first. Continue?"],
+  at_confirm_body: ["每組設定都會重新載入一次模型並實際生成文字。完成後由你決定是否套用。", "每组设置都会重新加载一次模型并实际生成文本。完成后由你决定是否套用。", "Each setting reloads the model and generates real text. You decide afterwards whether to apply one."],
+  at_running: ["測試中：已完成 {done} / {total} 組", "测试中：已完成 {done} / {total} 组", "Running: {done} / {total} done"],
+  at_col_setting: ["設定", "设置", "Setting"],
+  at_col_load: ["載入", "加载", "Load"],
+  at_col_disk: ["載入讀取", "加载读取", "Disk read"],
+  at_disk_note: ["載入期間模型所在磁碟的讀取量（整個磁碟，包含其他程式）。檔案已在系統快取時接近 0。", "加载期间模型所在磁盘的读取量（整个磁盘，包含其他程序）。文件已在系统缓存时接近 0。", "Bytes read on the model's drive while loading (whole drive, other programs included). Near 0 when the file is already in the OS cache."],
+  at_current: ["目前設定", "当前设置", "Current settings"],
+  at_best: ["最快", "最快", "Fastest"],
+  at_apply: ["套用並載入", "套用并加载", "Apply and load"],
+  at_applied: ["已儲存為這個模型的啟動設定。", "已保存为这个模型的启动设置。", "Saved as this model's launch settings."],
+  at_err_pool: ["請先卸載同時載入的其他模型，否則它們會影響測量結果。", "请先卸载同时加载的其他模型，否则它们会影响测量结果。", "Unload the models loaded alongside first; they would skew the measurements."],
+  at_note: ["數字為實測，會受當下其他程式（例如影片播放）影響；差距在 1–2% 內通常屬於誤差。", "数字为实测，会受当下其他程序（例如视频播放）影响；差距在 1–2% 内通常属于误差。", "Measured numbers; other programs running at the time (e.g. video) affect them. Differences within 1–2% are usually noise."],
 } as const;
 
 export type TKey = keyof typeof T;

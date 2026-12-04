@@ -34,6 +34,7 @@ struct AppState {
     monitor: Mutex<Option<Monitor>>,
     chat_cancel: Mutex<Option<Arc<Notify>>>,
     bench_cancel: Mutex<Option<Arc<Notify>>>,
+    tune_cancel: Mutex<Option<(Arc<Notify>, Arc<std::sync::atomic::AtomicBool>)>>,
     /// Last vision placement decided by llama.cpp's fit, keyed by the settings
     /// that affect it, so the command preview can show what a load will run.
     vision_cache: Mutex<std::collections::HashMap<String, String>>,
@@ -613,6 +614,69 @@ async fn bench_run(state: State<'_, AppState>, config: BenchConfig, on_progress:
         .ok_or_else(|| "benchmark was not saved".to_string())
 }
 
+#[derive(Serialize, Clone)]
+struct TuneProgress {
+    done: usize,
+    total: usize,
+    trial: runllama_core::autotune::TuneTrial,
+}
+
+/// AutoTune: loads the model with each candidate setting in the main slot and
+/// measures it. The main model is unloaded first (the UI asks before calling);
+/// refused while extra models hold memory, since they would skew the numbers.
+#[tauri::command]
+async fn autotune_run(
+    state: State<'_, AppState>,
+    mut params: LaunchParams,
+    config: runllama_core::autotune::TuneConfig,
+    on_progress: Channel<TuneProgress>,
+) -> R<runllama_core::autotune::TuneResult> {
+    use runllama_core::autotune;
+    if !state.pool.states().is_empty() {
+        return Err("autotune_pool_busy".into());
+    }
+    if config.max_trials == 0 || config.max_trials > 8 || config.gen_runs == 0 || config.gen_runs > 5 || config.gen_tokens < 16 || config.gen_tokens > 1024 {
+        return Err("invalid autotune settings".into());
+    }
+    params.validate().map_err(e)?;
+    let exe = runtime::server_exe(&state.db).map_err(e)?;
+    state.server.stop();
+    if params.vision == "auto" && params.mmproj_path.is_some() {
+        let st = state.inner();
+        let exe2 = exe.clone();
+        params = tokio::task::block_in_place(|| resolve_vision(st, params, Some(&exe2), true));
+    }
+    params.api_key = None;
+    params.port = 0;
+    params.host = "127.0.0.1".into();
+    let cores = runllama_core::autotune::physical_cores();
+    let cancel = Arc::new(Notify::new());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *state.tune_cancel.lock().unwrap() = Some((cancel.clone(), stop.clone()));
+    let res = autotune::run(&state.server, &exe, params, config, cores, cancel, stop, |done, total, t| {
+        let _ = on_progress.send(TuneProgress { done, total, trial: t.clone() });
+    })
+    .await;
+    *state.tune_cancel.lock().unwrap() = None;
+    if let Ok(j) = serde_json::to_string(&res) {
+        let _ = state.db.set_setting("autotune_last", &j);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn autotune_cancel(state: State<'_, AppState>) {
+    if let Some((c, s)) = state.tune_cancel.lock().unwrap().as_ref() {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+        c.notify_one();
+    }
+}
+
+#[tauri::command(async)]
+fn autotune_last(state: State<'_, AppState>) -> Option<Value> {
+    state.db.get_setting("autotune_last").ok().flatten().and_then(|j| serde_json::from_str(&j).ok())
+}
+
 #[tauri::command]
 fn bench_cancel(state: State<'_, AppState>) {
     if let Some(c) = state.bench_cancel.lock().unwrap().as_ref() {
@@ -973,6 +1037,7 @@ pub fn run() {
         monitor: Mutex::new(None),
         chat_cancel: Mutex::new(None),
         bench_cancel: Mutex::new(None),
+        tune_cancel: Mutex::new(None),
         vision_cache: Mutex::new(Default::default()),
     };
 
@@ -1147,6 +1212,9 @@ pub fn run() {
             msg_truncate,
             bench_run,
             bench_cancel,
+            autotune_run,
+            autotune_cancel,
+            autotune_last,
             bench_list,
             bench_delete,
             bench_export,

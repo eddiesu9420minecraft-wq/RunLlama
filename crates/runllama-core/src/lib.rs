@@ -5,6 +5,7 @@
 //! implementation.
 
 pub mod advisor;
+pub mod autotune;
 pub mod attach;
 pub mod backends;
 pub mod bench;

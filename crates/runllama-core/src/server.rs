@@ -634,6 +634,7 @@ impl ModelManager {
                 changed,
                 http: reqwest::Client::builder()
                     .no_proxy()
+                    .pool_idle_timeout(std::time::Duration::from_secs(4))
                     .build()
                     .unwrap_or_else(|_| reqwest::Client::new()),
             }),

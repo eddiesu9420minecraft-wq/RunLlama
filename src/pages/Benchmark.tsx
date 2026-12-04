@@ -4,6 +4,7 @@ import { Download, Play, Square, Trash2 } from "lucide-react";
 import { api, errText, type BenchConfig, type BenchProgress, type BenchmarkRow } from "../lib/api";
 import { bytes, dateTime, int, ms, num } from "../lib/format";
 import { useStore } from "../lib/store";
+import AutoTune from "../components/AutoTune";
 
 const DEFAULT_PROMPT = "Write a detailed, well-structured explanation of how a transformer language model generates text, covering tokenization, embeddings, attention, the feed-forward layers and sampling. Use several paragraphs.";
 
@@ -139,6 +140,9 @@ export default function Benchmark() {
             </>
           )}
         </div>
+
+        <h2>AutoTune</h2>
+        <AutoTune />
 
         <h2>{t("bench_history")}</h2>
         {history.length === 0 ? <div className="panel panel-pad muted">{t("bench_none")}</div> : (

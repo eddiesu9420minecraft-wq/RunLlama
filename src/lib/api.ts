@@ -139,6 +139,13 @@ export interface StorageInfo {
 }
 export interface Residue { path: string; size: number; reason: "old_binary" | "leftover" }
 export interface CleanupReport { removed: string[]; freed: number; failed: [string, string][]; refused: string[] }
+export interface TuneConfig { prompt_tokens: number; gen_tokens: number; gen_runs: number; max_trials: number }
+export interface TuneTrial {
+  label: string; changes: string[]; params: LaunchParams; load_ms: number | null; load_disk_read: number | null; offloaded_layers: string | null;
+  prompt_tokens: number | null; pp_tps: number | null; tg_tps: number | null; ttft_ms: number | null; hardware: HardwareUsage; error: string | null;
+}
+export interface TuneResult { model_path: string; started_at: string; config: TuneConfig; trials: TuneTrial[]; best: number | null; cancelled: boolean }
+export interface TuneProgress { done: number; total: number; trial: TuneTrial }
 export interface DlConfig { max_parallel: number; limit_bps: number }
 export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
 export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
@@ -220,6 +227,13 @@ export const api = {
     return invoke<BenchmarkRow>("bench_run", { config, onProgress: ch });
   },
   benchCancel: () => invoke<void>("bench_cancel"),
+  autotuneRun: (params: LaunchParams, config: TuneConfig, onProgress: (p: TuneProgress) => void) => {
+    const ch = new Channel<TuneProgress>();
+    ch.onmessage = onProgress;
+    return invoke<TuneResult>("autotune_run", { params, config, onProgress: ch });
+  },
+  autotuneCancel: () => invoke<void>("autotune_cancel"),
+  autotuneLast: () => invoke<TuneResult | null>("autotune_last"),
   benchList: () => invoke<BenchmarkRow[]>("bench_list"),
   benchDelete: (id: number) => invoke<void>("bench_delete", { id }),
   benchExport: (id: number, format: "json" | "csv" | "log", path: string) => invoke<void>("bench_export", { id, format, path }),

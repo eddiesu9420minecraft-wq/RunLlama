@@ -171,15 +171,31 @@ pub async fn stream_chat(
     mut on_event: impl FnMut(ChatEvent),
 ) -> Result<ChatOutput> {
     let body = build_body(messages, sampling);
-    let mut req = http.post(format!("{base_url}/v1/chat/completions")).json(&body);
-    if let Some(k) = api_key {
-        req = req.bearer_auth(k);
-    }
+    let make = || {
+        let mut req = http.post(format!("{base_url}/v1/chat/completions")).json(&body);
+        if let Some(k) = api_key {
+            req = req.bearer_auth(k);
+        }
+        req
+    };
     let started = Instant::now();
     let mut out = ChatOutput::default();
 
+    // A kept-alive connection that llama-server has just closed fails before
+    // the request reaches it (measured: no task in the server log). Such a
+    // send is retried once on a fresh connection; any reply, even an error
+    // status, is never retried.
+    let send = async {
+        match make().send().await {
+            Err(e) if e.is_request() || e.is_connect() => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                make().send().await
+            }
+            r => r,
+        }
+    };
     let resp = tokio::select! {
-        r = req.send() => r?,
+        r = send => r?,
         _ = cancel.notified() => {
             out.cancelled = true;
             out.stats.total_ms = started.elapsed().as_secs_f64() * 1000.0;
