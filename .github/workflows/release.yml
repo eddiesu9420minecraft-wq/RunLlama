@@ -72,9 +72,13 @@ jobs:
           if ($bad) { throw "refusing to ship: $($bad.Name -join ', ')" }
 
           Push-Location $out
-          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
-            "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Out-File -Encoding ascii SHA256SUMS.txt
+          # Hash first, then write: Out-File would create SHA256SUMS.txt while
+          # the folder is still being listed.
+          $sums = @(Get-ChildItem -File | Where-Object Name -ne "SHA256SUMS.txt" | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          })
+          # LF line endings so `sha256sum -c` also works on Linux and macOS.
+          [IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), (($sums -join "`n") + "`n"))
           Get-Content SHA256SUMS.txt
           Pop-Location
 
@@ -83,8 +87,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release view $env:TAG 2>$null
-          if ($LASTEXITCODE -ne 0) {
+          # A missing release makes `gh release view` exit 1; that only means "create it".
+          $exists = $false
+          try { gh release view $env:TAG *> $null; $exists = ($LASTEXITCODE -eq 0) } catch { $exists = $false }
+          if (-not $exists) {
             gh release create $env:TAG --draft --prerelease --title "RunLlama $env:TAG" --notes "Draft built by GitHub Actions. Release notes and signatures are added before publishing."
           }
           gh release upload $env:TAG release-out/* --clobber
