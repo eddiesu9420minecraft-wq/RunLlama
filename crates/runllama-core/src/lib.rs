@@ -18,6 +18,7 @@ pub mod fileengine;
 pub mod gguf;
 pub mod hardware;
 pub mod hub;
+pub mod instances;
 pub mod mcp;
 pub mod pool;
 pub mod models;
@@ -26,6 +27,7 @@ pub mod procjob;
 pub mod runtime;
 pub mod server;
 pub mod storage;
+pub mod update;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

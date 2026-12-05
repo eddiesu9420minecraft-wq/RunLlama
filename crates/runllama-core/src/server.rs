@@ -484,6 +484,7 @@ fn now_ms() -> u64 {
 }
 
 fn kill_and_reap(mut child: Child) {
+    crate::instances::unregister(child.id());
     let _ = child.kill();
     // Returns once the process is gone, which is when the OS and the GPU
     // driver have released its memory.
@@ -668,7 +669,9 @@ impl ModelManager {
         if sh.state.phase == "ready" {
             let exit = sh.child.as_mut().and_then(|c| c.try_wait().ok().flatten());
             if let Some(status) = exit {
-                sh.child = None;
+                if let Some(c) = sh.child.take() {
+                    crate::instances::unregister(c.id());
+                }
                 sh.api_key = None;
                 let cmd = sh.state.info.take().map(|i| i.command_line).unwrap_or_default();
                 let tail = self.inner.log_tail(200);
@@ -772,6 +775,22 @@ impl ModelManager {
         let cmd_line = command_line(server_exe, &args);
         let mut display_params = params.clone();
         display_params.api_key = None;
+        // Never load a model a second time when another RunLlama process
+        // (the desktop app or the CLI) already has it loaded.
+        if let Some(other) = crate::instances::loaded_elsewhere(&params.model_path) {
+            return Err(LaunchFailure {
+                kind: "loaded_elsewhere".into(),
+                message: format!(
+                    "this model is already loaded by RunLlama {} (pid {}) at {}; use that instance or unload it there first",
+                    if other.owner.kind == "gui" { "desktop app" } else { "CLI" },
+                    other.owner.pid,
+                    other.base_url
+                ),
+                exit_code: None,
+                command_line: String::new(),
+                log_tail: vec![],
+            });
+        }
 
         let mut sh = inner.shared.lock().unwrap();
         let same = sh.state.params.as_ref() == Some(&display_params)
@@ -1006,7 +1025,11 @@ async fn run_load(inner: Arc<Inner>, job: LoadJob) {
     }
     sh.state.phase = "ready".into();
     sh.state.stage = None;
+    let ready = sh.state.info.clone();
     inner.commit(sh);
+    if let Some(i) = ready {
+        let _ = crate::instances::register(&i, params.api_key.as_deref());
+    }
 }
 
 impl Drop for Inner {
