@@ -39,7 +39,7 @@ async fn search_list_download_pause_resume_verify() {
     let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
     let dl = Downloader::new(db.clone(), http.clone());
     // 4 MB/s over both files so pausing mid-way is reliable.
-    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 4 * 1024 * 1024 });
+    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 4 * 1024 * 1024, ..Default::default() });
 
     let rep = dl.enqueue(REPO, "main", &[q4.clone(), q8.clone()], &dir, &[], false).unwrap();
     assert_eq!(rep.added.len(), 2);
@@ -74,7 +74,7 @@ async fn search_list_download_pause_resume_verify() {
     // A fresh downloader (as after an app restart) resumes from the part file.
     drop(dl);
     let dl = Downloader::new(db.clone(), http.clone());
-    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 0 });
+    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 0, ..Default::default() });
     let restored = dl.list().into_iter().find(|t| t.id == a).unwrap();
     assert_eq!(restored.state, "paused");
     assert_eq!(restored.downloaded, part);
@@ -106,7 +106,7 @@ async fn search_list_download_pause_resume_verify() {
     assert!(!std::path::Path::new(&failed.dest).exists());
 
     // Cancel removes the partial file.
-    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 1024 * 1024 });
+    dl.set_config(DlConfig { max_parallel: 2, limit_bps: 1024 * 1024, ..Default::default() });
     let c = dl.enqueue(REPO, "main", &[dl_file(&detail, "Q6_K")], &dir, &[], false).unwrap();
     let id = c.added[0].clone();
     wait_for(&dl, &id, &["running"], 30).await;

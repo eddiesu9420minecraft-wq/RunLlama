@@ -439,15 +439,114 @@ pub struct DlTask {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DlConfig {
     pub max_parallel: u32,
     /// Bytes per second over all downloads; 0 = no limit.
     pub limit_bps: u64,
+    /// Parallel connections per large file (1 = one stream). Files smaller
+    /// than [`SEGMENT_MIN`] always use one stream.
+    pub segments: u32,
 }
 
 impl Default for DlConfig {
     fn default() -> Self {
-        Self { max_parallel: 2, limit_bps: 0 }
+        Self { max_parallel: 2, limit_bps: 0, segments: 4 }
+    }
+}
+
+/// Files at least this large are split into ranges downloaded in parallel.
+pub const SEGMENT_MIN: u64 = 32 * MIB;
+/// At most this many connections per file.
+pub const MAX_SEGMENTS: u32 = 16;
+
+/// Progress of a segmented download, kept next to the partial file as
+/// `<dest>.part.segs` so a pause, crash or restart resumes every range.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct SegState {
+    size: u64,
+    segs: Vec<Seg>,
+}
+
+/// Bytes `[start, end)` of the file; `done` bytes from `start` are on disk.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+struct Seg {
+    start: u64,
+    end: u64,
+    done: u64,
+}
+
+fn split_ranges(size: u64, n: u32) -> Vec<Seg> {
+    let n = (n.clamp(1, MAX_SEGMENTS) as u64).min(size.max(1));
+    let step = size.div_ceil(n);
+    (0..n)
+        .map(|i| Seg { start: i * step, end: ((i + 1) * step).min(size), done: 0 })
+        .filter(|s| s.end > s.start)
+        .collect()
+}
+
+fn segs_path(dest: &str) -> PathBuf {
+    PathBuf::from(format!("{dest}.part.segs"))
+}
+
+fn read_segs(dest: &str, size: u64) -> Option<SegState> {
+    let st: SegState = serde_json::from_str(&std::fs::read_to_string(segs_path(dest)).ok()?).ok()?;
+    let ok = st.size == size
+        && !st.segs.is_empty()
+        && st.segs.first().map(|s| s.start) == Some(0)
+        && st.segs.last().map(|s| s.end) == Some(size)
+        && st.segs.windows(2).all(|w| w[0].end == w[1].start)
+        && st.segs.iter().all(|s| s.done <= s.end - s.start);
+    ok.then_some(st)
+}
+
+fn write_segs(dest: &str, st: &SegState) {
+    let p = segs_path(dest);
+    let tmp = p.with_extension("segs.tmp");
+    if std::fs::write(&tmp, serde_json::to_string(st).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+/// Bytes of `dest` already downloaded: from the segment record when the
+/// download is segmented (the partial file is allocated at full size), else
+/// the length of `<dest>.part`.
+pub fn partial_bytes(dest: &str, size: u64) -> u64 {
+    if let Some(st) = read_segs(dest, size) {
+        return st.segs.iter().map(|s| s.done).sum();
+    }
+    std::fs::metadata(format!("{dest}.part")).map(|m| m.len()).unwrap_or(0).min(size)
+}
+
+/// True while another process holds the download lock of `dest`.
+pub fn locked_elsewhere(dest: &str) -> bool {
+    let p = format!("{dest}.part.lock");
+    let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(&p) else { return false };
+    let busy = matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    busy
+}
+
+/// Where downloads go: the `download_dir` setting, else `<data>/models`.
+/// The desktop app and the CLI use the same setting.
+pub fn download_root(db: &Db) -> PathBuf {
+    db.get_setting("download_dir")
+        .ok()
+        .flatten()
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::paths::data_dir().join("models"))
+}
+
+/// Makes a finished download show up in the model library: registers the
+/// download folder once, then indexes the repository folder.
+pub fn index_download(db: &Db, t: &DlTask) {
+    let root = download_root(db);
+    let dirs = db.model_dirs().unwrap_or_default();
+    if !dirs.iter().any(|d| root.starts_with(d)) {
+        let _ = db.add_model_dir(&root.to_string_lossy());
+    }
+    if let Some(dir) = Path::new(&t.dest).parent() {
+        let _ = crate::models::refresh_folder(db, dir);
     }
 }
 
@@ -463,6 +562,42 @@ pub struct Skipped {
 pub struct EnqueueReport {
     pub added: Vec<String>,
     pub skipped: Vec<Skipped>,
+}
+
+
+/// The download queue as stored in the database, read-only (no state is
+/// changed). Used by `runllama status` and the desktop app at start.
+pub fn stored_tasks(db: &Db) -> Vec<DlTask> {
+    let _ = db.c().execute_batch(SCHEMA);
+    {
+            let c = db.c();
+            let mut st = match c.prepare(
+                "SELECT id, repo, revision, file, dest, size, sha256, downloaded, state, error, verified, created_at, finished_at FROM hub_downloads ORDER BY created_at",
+            ) {
+                Ok(s) => s,
+                Err(_) => return Vec::new(),
+            };
+            let rows = st.query_map([], |r| {
+                Ok(DlTask {
+                    id: r.get(0)?,
+                    repo: r.get(1)?,
+                    revision: r.get(2)?,
+                    file: r.get(3)?,
+                    dest: r.get(4)?,
+                    size: r.get::<_, i64>(5)? as u64,
+                    sha256: r.get(6)?,
+                    downloaded: r.get::<_, i64>(7)? as u64,
+                    state: r.get(8)?,
+                    error: r.get(9)?,
+                    verified: r.get(10)?,
+                    created_at: r.get(11)?,
+                    finished_at: r.get(12)?,
+                    speed_bps: 0.0,
+                    eta_s: None,
+                })
+            });
+            rows.map(|r| r.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        }
 }
 
 type Sink = Arc<dyn Fn(Vec<DlTask>) + Send + Sync>;
@@ -568,46 +703,26 @@ impl Downloader {
     /// RunLlama closed come back paused, so nothing starts on its own.
     pub fn new(db: Arc<Db>, http: reqwest::Client) -> Self {
         let _ = db.c().execute_batch(SCHEMA);
-        let mut tasks: Vec<DlTask> = {
-            let c = db.c();
-            let mut st = match c.prepare(
-                "SELECT id, repo, revision, file, dest, size, sha256, downloaded, state, error, verified, created_at, finished_at FROM hub_downloads ORDER BY created_at",
-            ) {
-                Ok(s) => s,
-                Err(_) => return Self::empty(db.clone(), http),
-            };
-            let rows = st.query_map([], |r| {
-                Ok(DlTask {
-                    id: r.get(0)?,
-                    repo: r.get(1)?,
-                    revision: r.get(2)?,
-                    file: r.get(3)?,
-                    dest: r.get(4)?,
-                    size: r.get::<_, i64>(5)? as u64,
-                    sha256: r.get(6)?,
-                    downloaded: r.get::<_, i64>(7)? as u64,
-                    state: r.get(8)?,
-                    error: r.get(9)?,
-                    verified: r.get(10)?,
-                    created_at: r.get(11)?,
-                    finished_at: r.get(12)?,
-                    speed_bps: 0.0,
-                    eta_s: None,
-                })
-            });
-            rows.map(|r| r.filter_map(|x| x.ok()).collect()).unwrap_or_default()
-        };
+        let mut tasks = stored_tasks(&db);
+        let mut changed = Vec::new();
         for t in &mut tasks {
+            // Another RunLlama process (desktop app or CLI) is downloading
+            // this file right now: show it as paused here, but leave its
+            // database row to that process.
+            let elsewhere = matches!(t.state.as_str(), "running" | "queued" | "verifying") && locked_elsewhere(&t.dest);
             if matches!(t.state.as_str(), "running" | "queued" | "verifying") {
                 t.state = "paused".into();
             }
             if matches!(t.state.as_str(), "paused" | "failed") {
                 // The partial file is the truth after a restart.
-                t.downloaded = std::fs::metadata(format!("{}.part", t.dest)).map(|m| m.len()).unwrap_or(0);
+                t.downloaded = partial_bytes(&t.dest, t.size);
+            }
+            if !elsewhere {
+                changed.push(t.clone());
             }
         }
         let me = Self::empty(db, http);
-        for t in &tasks {
+        for t in &changed {
             me.inner.save(t);
         }
         *me.inner.tasks.lock().unwrap() = tasks;
@@ -661,9 +776,18 @@ impl Downloader {
 
     pub fn set_config(&self, mut cfg: DlConfig) {
         cfg.max_parallel = cfg.max_parallel.clamp(1, 6);
+        cfg.segments = cfg.segments.clamp(1, MAX_SEGMENTS);
         *self.inner.cfg.lock().unwrap() = cfg;
         let _ = self.inner.db.set_setting("hub_download_config", &serde_json::to_string(&cfg).unwrap_or_default());
         self.schedule();
+    }
+
+    /// Changes the settings for this process only (not saved), e.g. a
+    /// command-line `--segments`.
+    pub fn set_session_config(&self, mut cfg: DlConfig) {
+        cfg.max_parallel = cfg.max_parallel.clamp(1, 6);
+        cfg.segments = cfg.segments.clamp(1, MAX_SEGMENTS);
+        *self.inner.cfg.lock().unwrap() = cfg;
     }
 
     pub fn list(&self) -> Vec<DlTask> {
@@ -737,7 +861,7 @@ impl Downloader {
                 .sum();
             let need: u64 = new_tasks
                 .iter()
-                .map(|t| t.size.saturating_sub(std::fs::metadata(format!("{}.part", t.dest)).map(|m| m.len()).unwrap_or(0)))
+                .map(|t| t.size.saturating_sub(partial_bytes(&t.dest, t.size)))
                 .sum::<u64>()
                 + pending;
             if !new_tasks.is_empty() {
@@ -800,6 +924,8 @@ impl Downloader {
         }
         if let Some(t) = t.filter(|t| t.state == "cancelled") {
             let part = PathBuf::from(format!("{}.part", t.dest));
+            let segs = segs_path(&t.dest);
+            let lock = PathBuf::from(format!("{}.part.lock", t.dest));
             // A running worker may still hold the file for a moment.
             std::thread::spawn(move || {
                 for _ in 0..20 {
@@ -808,6 +934,8 @@ impl Downloader {
                     }
                     std::thread::sleep(Duration::from_millis(250));
                 }
+                let _ = std::fs::remove_file(&segs);
+                let _ = std::fs::remove_file(&lock);
             });
         }
         self.schedule();
@@ -895,12 +1023,43 @@ impl Downloader {
         self.inner.emit(true);
     }
 
-    async fn download_once(&self, id: &str, cancel: &Notify) -> std::result::Result<(), Stop> {
+    /// One attempt. Holds `<dest>.part.lock` for its whole duration, so two
+    /// RunLlama processes never write the same partial file.
+    async fn download_once(&self, id: &str, cancel: &Arc<Notify>) -> std::result::Result<(), Stop> {
         let t = self.inner.tasks.lock().unwrap().iter().find(|t| t.id == id).cloned().ok_or(Stop::Cancelled)?;
+        if let Some(dir) = Path::new(&t.dest).parent() {
+            tokio::fs::create_dir_all(dir).await.map_err(|e| Stop::Failed(format!("cannot create folder: {e}")))?;
+        }
+        let lock_path = PathBuf::from(format!("{}.part.lock", t.dest));
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| Stop::Failed(format!("cannot open {}: {e}", lock_path.display())))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(Stop::Failed("in_use: another RunLlama process is downloading this file".into()))
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(Stop::Failed(format!("cannot lock {}: {e}", lock_path.display()))),
+        }
+        let res = self.download_locked(id, &t, cancel).await;
+        drop(lock);
+        if res.is_ok() {
+            let _ = std::fs::remove_file(&lock_path);
+        }
+        res
+    }
+
+    async fn download_locked(&self, id: &str, t: &DlTask, cancel: &Arc<Notify>) -> std::result::Result<(), Stop> {
         let dest = PathBuf::from(&t.dest);
         let part = PathBuf::from(format!("{}.part", t.dest));
-        if let Some(dir) = dest.parent() {
-            tokio::fs::create_dir_all(dir).await.map_err(|e| Stop::Failed(format!("cannot create folder: {e}")))?;
+        let part_len = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        let segments = self.config().segments;
+        if segs_path(&t.dest).exists() || (part_len == 0 && segments > 1 && t.size >= SEGMENT_MIN) {
+            return self.download_segmented(id, t, segments, cancel).await;
         }
         let mut have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
         if have > t.size {
@@ -1048,7 +1207,257 @@ impl Downloader {
         self.inner.update(id, true, |x| x.verified = verified);
         Ok(())
     }
+
+    /// Downloads `t` over several connections, each fetching its own byte
+    /// range into the pre-allocated partial file. Progress per range is kept
+    /// in `<dest>.part.segs`, so pause, crash and restart resume every range.
+    /// The SHA-256 is computed over the finished file before it is renamed.
+    async fn download_segmented(&self, id: &str, t: &DlTask, n: u32, cancel: &Arc<Notify>) -> std::result::Result<(), Stop> {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let dest = PathBuf::from(&t.dest);
+        let part = PathBuf::from(format!("{}.part", t.dest));
+        let part_len = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        let mut st = match read_segs(&t.dest, t.size) {
+            Some(s) if part_len == t.size => s,
+            _ => {
+                let f = tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part)
+                    .await
+                    .map_err(|e| Stop::Failed(format!("cannot open {}: {e}", part.display())))?;
+                f.set_len(t.size).await.map_err(|e| Stop::Failed(format!("cannot allocate {} bytes (disk full?): {e}", t.size)))?;
+                drop(f);
+                let s = SegState { size: t.size, segs: split_ranges(t.size, n) };
+                write_segs(&t.dest, &s);
+                s
+            }
+        };
+        let base: u64 = st.segs.iter().map(|s| s.done).sum();
+        self.inner.update(id, true, |x| {
+            x.state = "running".into();
+            x.downloaded = base;
+        });
+        if self.inner.tasks.lock().unwrap().iter().find(|x| x.id == id).map(|x| x.state != "running").unwrap_or(true) {
+            return Err(Stop::Cancelled);
+        }
+
+        let url = format!("{HUB}/{}/resolve/{}/{}", t.repo, t.revision, encode_path(&t.file));
+        let written: Arc<Vec<AtomicU64>> = Arc::new(st.segs.iter().map(|s| AtomicU64::new(s.done)).collect());
+        let flushed: Arc<Vec<AtomicU64>> = Arc::new(st.segs.iter().map(|s| AtomicU64::new(s.done)).collect());
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_n = Arc::new(Notify::new());
+        let mut set = tokio::task::JoinSet::new();
+        for (i, seg) in st.segs.iter().copied().enumerate() {
+            if seg.done >= seg.end - seg.start {
+                continue;
+            }
+            let job = SegJob {
+                inner: self.inner.clone(),
+                url: url.clone(),
+                token: self.token(),
+                part: part.clone(),
+                seg,
+                idx: i,
+                written: written.clone(),
+                flushed: flushed.clone(),
+                stop: stop.clone(),
+                stop_n: stop_n.clone(),
+            };
+            set.spawn(job.run());
+        }
+
+        let persist = |st: &mut SegState| {
+            for (i, s) in st.segs.iter_mut().enumerate() {
+                s.done = flushed[i].load(Ordering::Relaxed);
+            }
+            write_segs(&t.dest, st);
+        };
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        let mut window: (Instant, u64) = (Instant::now(), base);
+        let mut speed = 0.0f64;
+        let mut last_persist = Instant::now();
+        let mut result: std::result::Result<(), Stop> = Ok(());
+        loop {
+            tokio::select! {
+                r = set.join_next() => match r {
+                    None => break,
+                    Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(e))) => { result = Err(e); break; }
+                    Some(Err(e)) => { result = Err(Stop::Retry(format!("download task ended: {e}"))); break; }
+                },
+                _ = cancel.notified() => { result = Err(Stop::Cancelled); break; }
+                _ = tick.tick() => {
+                    let have: u64 = written.iter().map(|w| w.load(Ordering::Relaxed)).sum();
+                    let dt = window.0.elapsed().as_secs_f64();
+                    if dt >= 1.0 {
+                        let inst = have.saturating_sub(window.1) as f64 / dt;
+                        speed = if speed == 0.0 { inst } else { speed * 0.6 + inst * 0.4 };
+                        window = (Instant::now(), have);
+                    }
+                    let sp = speed;
+                    self.inner.update(id, false, |x| {
+                        x.downloaded = have;
+                        x.speed_bps = sp;
+                        x.eta_s = (sp > 0.0).then(|| x.size.saturating_sub(have) as f64 / sp);
+                        x.error = None;
+                    });
+                    self.inner.emit(false);
+                    if last_persist.elapsed() >= Duration::from_secs(2) {
+                        persist(&mut st);
+                        last_persist = Instant::now();
+                    }
+                }
+            }
+        }
+        if result.is_err() {
+            // Let every range flush what it has, then record it.
+            stop.store(true, Ordering::SeqCst);
+            stop_n.notify_waiters();
+            let drain = async { while set.join_next().await.is_some() {} };
+            if tokio::time::timeout(Duration::from_secs(10), drain).await.is_err() {
+                set.abort_all();
+            }
+        }
+        persist(&mut st);
+        let have: u64 = st.segs.iter().map(|s| s.done).sum();
+        self.inner.update(id, true, |x| x.downloaded = have);
+        result?;
+        if have != t.size {
+            return Err(Stop::Retry(format!("connections ended at {have} of {} bytes", t.size)));
+        }
+
+        self.inner.update(id, false, |x| {
+            x.state = "verifying".into();
+            x.speed_bps = 0.0;
+            x.eta_s = None;
+        });
+        self.inner.emit(true);
+        let p = part.clone();
+        let digest = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+            use std::io::Read;
+            let mut f = std::fs::File::open(&p)?;
+            let mut h = Sha256::new();
+            let mut buf = vec![0u8; 4 * MIB as usize];
+            loop {
+                let n = f.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+            }
+            Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+        })
+        .await
+        .map_err(|e| Stop::Failed(e.to_string()))?
+        .map_err(|e| Stop::Failed(format!("cannot read partial file: {e}")))?;
+        let verified = match &t.sha256 {
+            Some(expected) if *expected != digest => {
+                let _ = tokio::fs::remove_file(&part).await;
+                let _ = tokio::fs::remove_file(segs_path(&t.dest)).await;
+                return Err(Stop::Failed(format!("sha256_mismatch: expected {expected}, got {digest}")));
+            }
+            Some(_) => true,
+            None => false,
+        };
+        tokio::fs::rename(&part, &dest).await.map_err(|e| Stop::Failed(format!("cannot move into place: {e}")))?;
+        let _ = tokio::fs::remove_file(segs_path(&t.dest)).await;
+        self.inner.update(id, true, |x| x.verified = verified);
+        Ok(())
+    }
 }
+
+/// One byte range of a segmented download.
+struct SegJob {
+    inner: Arc<DlInner>,
+    url: String,
+    token: Option<String>,
+    part: PathBuf,
+    seg: Seg,
+    idx: usize,
+    /// Bytes of each range written (progress display).
+    written: Arc<Vec<std::sync::atomic::AtomicU64>>,
+    /// Bytes of each range flushed to the file (what a resume may trust).
+    flushed: Arc<Vec<std::sync::atomic::AtomicU64>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    stop_n: Arc<Notify>,
+}
+
+impl SegJob {
+    async fn run(self) -> std::result::Result<(), Stop> {
+        use std::sync::atomic::Ordering;
+        use tokio::io::AsyncSeekExt;
+        let Seg { start, end, done } = self.seg;
+        let mut pos = start + done;
+        if pos >= end {
+            return Ok(());
+        }
+        let req = get(&self.inner.http, &self.url, self.token.as_deref()).header("Range", format!("bytes={pos}-{}", end - 1));
+        let resp = tokio::select! {
+            r = req.send() => r.map_err(|e| Stop::Retry(e.to_string()))?,
+            _ = self.stop_n.notified() => return Err(Stop::Cancelled),
+        };
+        match resp.status().as_u16() {
+            206 => {}
+            200 => return Err(Stop::Failed("the server does not support ranged downloads; set segments to 1".into())),
+            401 | 403 => return Err(Stop::Failed("hub_auth".into())),
+            404 => return Err(Stop::Failed("hub_not_found".into())),
+            s @ (416 | 429 | 500..=599) => return Err(Stop::Retry(format!("HTTP {s}"))),
+            s => return Err(Stop::Failed(format!("HTTP {s}"))),
+        }
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.part)
+            .await
+            .map_err(|e| Stop::Failed(format!("cannot open {}: {e}", self.part.display())))?;
+        file.seek(std::io::SeekFrom::Start(pos)).await.map_err(|e| Stop::Failed(e.to_string()))?;
+        let mut stream = resp.bytes_stream();
+        let mut unflushed = 0u64;
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let chunk = tokio::select! {
+                c = stream.next() => c,
+                _ = self.stop_n.notified() => break,
+            };
+            let Some(chunk) = chunk else { break };
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = file.flush().await;
+                    self.flushed[self.idx].store(pos - start, Ordering::Relaxed);
+                    return Err(Stop::Retry(e.to_string()));
+                }
+            };
+            if pos + chunk.len() as u64 > end {
+                return Err(Stop::Failed("server sent more data than the requested range".into()));
+            }
+            self.inner.throttle(chunk.len()).await;
+            file.write_all(&chunk).await.map_err(|e| Stop::Failed(format!("write failed (disk full?): {e}")))?;
+            pos += chunk.len() as u64;
+            unflushed += chunk.len() as u64;
+            self.written[self.idx].store(pos - start, Ordering::Relaxed);
+            if unflushed >= 4 * MIB {
+                file.flush().await.map_err(|e| Stop::Failed(e.to_string()))?;
+                self.flushed[self.idx].store(pos - start, Ordering::Relaxed);
+                unflushed = 0;
+            }
+        }
+        file.flush().await.map_err(|e| Stop::Failed(e.to_string()))?;
+        file.sync_data().await.map_err(|e| Stop::Failed(e.to_string()))?;
+        self.flushed[self.idx].store(pos - start, Ordering::Relaxed);
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(Stop::Cancelled);
+        }
+        if pos != end {
+            return Err(Stop::Retry(format!("range ended at {pos} of {end}")));
+        }
+        Ok(())
+    }
+}
+
 
 /// Percent-encodes each path segment (keeps `/`).
 fn encode_path(p: &str) -> String {
@@ -1112,6 +1521,50 @@ mod tests {
         assert_eq!((q8.files.len(), q8.size, q8.complete), (2, 50, true));
         let incomplete = file_options(&files[1..2]);
         assert!(!incomplete[0].complete);
+    }
+
+    #[test]
+    fn ranges_cover_the_file_exactly() {
+        for (size, n) in [(100u64, 4u32), (101, 4), (3, 8), (SEGMENT_MIN * 3 + 7, 4), (1, 1)] {
+            let r = split_ranges(size, n);
+            assert_eq!(r.first().unwrap().start, 0);
+            assert_eq!(r.last().unwrap().end, size);
+            assert!(r.windows(2).all(|w| w[0].end == w[1].start));
+            assert!(r.len() as u32 <= n.max(1));
+        }
+    }
+
+    #[test]
+    fn segment_record_survives_and_rejects_bad_layouts() {
+        let dir = std::env::temp_dir().join(format!("rl-segs-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("m.gguf").to_string_lossy().into_owned();
+        let mut st = SegState { size: 1000, segs: split_ranges(1000, 4) };
+        st.segs[0].done = 100;
+        st.segs[2].done = 250;
+        write_segs(&dest, &st);
+        assert_eq!(read_segs(&dest, 1000), Some(st.clone()));
+        assert_eq!(partial_bytes(&dest, 1000), 350);
+        // A different size (new upstream file) or a broken record is not trusted.
+        assert_eq!(read_segs(&dest, 999), None);
+        st.segs[1].done = 10_000;
+        write_segs(&dest, &st);
+        assert_eq!(read_segs(&dest, 1000), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_lock_is_exclusive() {
+        let dir = std::env::temp_dir().join(format!("rl-lock-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("m.gguf").to_string_lossy().into_owned();
+        assert!(!locked_elsewhere(&dest));
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(format!("{dest}.part.lock")).unwrap();
+        f.try_lock().unwrap();
+        assert!(locked_elsewhere(&dest));
+        drop(f);
+        assert!(!locked_elsewhere(&dest));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

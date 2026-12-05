@@ -11,3 +11,4 @@
 /release
 .DS_Store
 Thumbs.db
+/src-tauri/bin

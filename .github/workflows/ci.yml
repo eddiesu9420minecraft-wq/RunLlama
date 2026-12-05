@@ -32,6 +32,8 @@ jobs:
         run: cargo test -p runllama-core
       - name: Build CLI
         run: cargo build -p runllama-cli
+      - name: CLI tests
+        run: cargo test -p runllama-cli
       - name: Check desktop app
         run: cargo check -p runllama-app
 
@@ -51,3 +53,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p runllama-core
       - run: cargo build -p runllama-cli
+      - run: cargo test -p runllama-cli

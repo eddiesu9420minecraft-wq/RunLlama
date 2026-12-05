@@ -62,19 +62,20 @@ RunLlama 不內含 llama.cpp。請自行安裝 [llama.cpp](https://github.com/gg
 
 ## CLI
 
+完整說明見 [docs/CLI.md](docs/CLI.md)（中英文）。CLI 與桌面版共用同一個資料目錄、模型庫、下載佇列與設定；同時開啟時不會重複載入同一個模型。
+
 ```
-runllama list                       列出本地模型
-runllama run <model>                載入模型並在終端機聊天
-runllama serve <model>              啟動 OpenAI 相容 API（預設 127.0.0.1:8080）
-runllama stop                       停止 serve 啟動的伺服器
-runllama benchmark <model>          實測速度與記憶體，可 --json / --csv / --log 匯出
-runllama monitor                    即時硬體使用狀況
-runllama config [show|discover|add-dir|remove-dir|set-server]
-runllama remove <model>             從清單移除（--delete-file 才會刪檔）
-runllama engine <model.gguf>        實驗性：用內建的 Rust 引擎生成（CPU、llama 架構，見 docs/RUST_ENGINE.md）
+runllama list | search <關鍵字> | pull <owner/name[:QUANT]> | rm <model>
+runllama run <model> [提示詞]       終端機串流聊天；給提示詞則回答一次
+runllama load | unload | ps         背景載入、卸載、列出已載入模型（含桌面版的）
+runllama serve <model> [-d]         OpenAI 相容 API（預設 127.0.0.1:8080）
+runllama stop | status | update     停止 CLI 啟動的服務、狀態、檢查新版
+runllama downloads [resume|cancel|clear]
+runllama benchmark | autotune | monitor | config | engine
+runllama completions <shell>        Shell 自動補全；runllama path add 加入 PATH
 ```
 
-`<model>` 可以是檔案路徑或檔名的一部分。`pull`、`image`、`video` 尚未實作（下載模型請用桌面程式的「模型探索」與「下載管理」），執行時會明確告知並以非零代碼結束。
+所有指令支援 `--json`。`<model>` 可以是檔案路徑或檔名的一部分。`image`、`video` 尚未實作，執行時會明確告知並以非零代碼結束。
 
 ## 功能狀態
 
@@ -85,7 +86,7 @@ runllama engine <model.gguf>        實驗性：用內建的 Rust 引擎生成�
 | llama.cpp 後端（CUDA、CPU、CPU+GPU 混合） | ✅ 已在 RTX 4050 實測 |
 | AI 聊天 | ✅ 已實作（圖片輸入的實測範圍見 CHANGELOG） |
 | 真實效能統計、Benchmark、硬體監控 | ✅ 已實作並實測（Windows） |
-| CLI：list / run / serve / stop / benchmark / monitor / config / remove | ✅ 已實作 |
+| CLI：list / search / pull / run / load / unload / ps / rm / serve / stop / status / update 等 | ✅ 已實作（Windows 實測；macOS/Linux 僅 CI 編譯與單元測試） |
 | Vulkan 後端 | ⚠️ 介面可選擇裝置，但本機沒有 Vulkan 版 llama.cpp，**尚未實測** |
 | 多 GPU、MoE 專家卸載 | ⚠️ 參數已接上 llama.cpp。MoE 模型（35B-A3B）用自動配置實測 27.89 tok/s；手動指定專家卸載與多 GPU **尚未實測**（開發機只有一張獨顯） |
 | `/v1/embeddings` | ⚠️ 由 llama-server 提供，**尚未實測** |

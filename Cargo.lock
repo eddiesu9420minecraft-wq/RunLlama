@@ -669,6 +669,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3817,10 +3826,15 @@ name = "runllama-cli"
 version = "0.2.0-alpha"
 dependencies = [
  "clap",
+ "clap_complete",
+ "reqwest 0.12.28",
  "runllama-core",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]
