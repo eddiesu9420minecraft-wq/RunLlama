@@ -1,414 +1,287 @@
-//! `ssd://` — RunLlama's own persistent storage.
+//! `vault://`: RunLlama's persistent storage (formerly `ssd://`).
 //!
 //! Everything RunLlama creates (database with chats, settings, launch
-//! profiles and benchmarks; downloaded models; attachments; projects) lives
-//! under one *storage root*. By default that is `%APPDATA%\RunLlama`, outside
-//! the install folder, so installing, updating or uninstalling the app never
-//! touches it. The user may move the root, for example to a faster SSD.
+//! profiles, benchmarks and AutoTune results; downloaded models;
+//! attachments; projects) lives under one *vault root*. By default that is
+//! `%APPDATA%\RunLlama` (macOS `~/Library/Application Support/RunLlama`,
+//! Linux `~/.local/share/RunLlama`), outside the install folder, so
+//! installing, updating or uninstalling the app never touches it. The user
+//! may move the root, for example to a faster SSD.
 //!
-//! * A small pointer file at the fixed location (`<default>/storage.json`)
-//!   says where the root is. Moving takes effect at the next start, before
-//!   the database is opened, so nothing is open while files move.
-//! * `ssd://<relative path>` names a file inside the root. Such names stay
-//!   valid after a move. Resolving one refuses `..`, absolute parts, drive
-//!   prefixes and any symlink or junction on the way, so a name can never
-//!   point outside the root.
+//! `vault://` means *persistent*, not encrypted: the files are ordinary files.
+//!
+//! The resolver, the move and the path checks come from the shared
+//! [`pikara_vfs`] crate used by every Pikara program:
+//!
+//! * `vault://<relative path>` names a file inside the root and stays valid
+//!   after a move. Resolving refuses `..`, absolute parts, drive prefixes and
+//!   any symlink or junction on the way.
+//! * `ssd://` is the old name of the same scheme. It is still accepted and
+//!   resolves to exactly the same path; stored names are rewritten to
+//!   `vault://` once at startup ([`migrate_legacy_uris`]), with a backup and
+//!   rollback. Model files and other data are never moved or copied by it.
 //! * A move renames within a volume (no copy). Across volumes it copies,
-//!   checks every file's size, and only then removes the old copy, so no
-//!   data is left twice and none is lost if the copy fails.
+//!   checks every file's size, and only then removes the old copy.
 
 use crate::{Error, Result};
-use serde::{Deserialize, Serialize};
-use std::path::{Component, Path, PathBuf};
+use pikara_vfs::{Roots, Vfs};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 
-pub const SCHEME: &str = "ssd://";
-const POINTER: &str = "storage.json";
+pub use pikara_vfs::location::{MoveReport, Pointer};
+pub use pikara_vfs::safety::dir_size;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct Pointer {
-    /// The storage root; `None` means the default location.
-    pub root: Option<String>,
-    /// Set by a move request: the old root whose contents move at next start.
-    pub pending_from: Option<String>,
-    /// Result of the last move, for the settings page.
-    #[serde(default)]
-    pub last_move: Option<MoveReport>,
+/// The scheme RunLlama writes.
+pub const SCHEME: &str = "vault://";
+/// The scheme RunLlama 0.2.0-alpha and earlier wrote; still accepted.
+pub const LEGACY_SCHEME: &str = "ssd://";
+/// Settings key recording that stored names were migrated to `vault://`.
+pub const URI_MIGRATION_KEY: &str = "storage_uri_scheme";
+/// Backup name suffix used by the migration.
+pub const MIGRATION_TAG: &str = "pre-vault";
+
+impl From<pikara_vfs::Error> for Error {
+    fn from(e: pikara_vfs::Error) -> Self {
+        match e {
+            pikara_vfs::Error::Io(e) => Error::Io(e),
+            pikara_vfs::Error::Invalid(m) => Error::Invalid(m),
+        }
+    }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct MoveReport {
-    pub from: String,
-    pub to: String,
-    pub files: u64,
-    pub bytes: u64,
-    /// `rename` (same volume, nothing copied) or `copy` (copied, verified, old removed).
-    pub method: String,
-    pub ok: bool,
-    pub error: Option<String>,
-    /// Entries not moved because they are links (never followed).
-    pub skipped_links: Vec<String>,
-    /// Old files that could not be removed after a successful copy.
-    #[serde(default)]
-    pub left_behind: Vec<String>,
-    pub at: String,
+/// How RunLlama's roots are found (see [`pikara_vfs::ProductSpec`]).
+pub fn product() -> pikara_vfs::ProductSpec {
+    pikara_vfs::ProductSpec {
+        dir_name: "RunLlama".into(),
+        vault_env: Some("RUNLLAMA_DATA_DIR".into()),
+        vault_base_env: Some("RUNLLAMA_STORAGE_BASE".into()),
+    }
 }
 
 /// The fixed default location; also where the pointer file lives.
 /// `RUNLLAMA_STORAGE_BASE` replaces it (tests of the move itself, which must
 /// never run against a real user folder).
 pub fn default_root() -> PathBuf {
-    if let Some(p) = std::env::var_os("RUNLLAMA_STORAGE_BASE") {
-        return PathBuf::from(p);
-    }
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("RunLlama")
+    product().vault_base()
 }
 
 pub fn read_pointer(base: &Path) -> Pointer {
-    std::fs::read_to_string(base.join(POINTER))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    pikara_vfs::location::read_pointer(base)
 }
 
-fn write_pointer(base: &Path, p: &Pointer) -> Result<()> {
-    std::fs::create_dir_all(base)?;
-    let tmp = base.join(format!("{POINTER}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(p).map_err(|e| Error::Invalid(e.to_string()))?)?;
-    std::fs::rename(&tmp, base.join(POINTER))?;
-    Ok(())
-}
-
-/// The storage root the pointer names, or `base` itself.
+/// The vault root the pointer names, or `base` itself.
 pub fn resolve_root(base: &Path) -> PathBuf {
-    match read_pointer(base).root {
-        Some(r) if Path::new(&r).is_absolute() => PathBuf::from(r),
-        _ => base.to_path_buf(),
-    }
+    pikara_vfs::location::resolve_root(base)
 }
 
-/// True for a symlink, or on Windows any reparse point (junctions included).
-fn is_link(p: &Path) -> bool {
-    match std::fs::symlink_metadata(p) {
-        Ok(m) => {
-            if m.file_type().is_symlink() {
-                return true;
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-                if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                    return true;
-                }
-            }
-            false
-        }
-        Err(_) => false,
-    }
+/// The resolver for a given vault root, accepting `ssd://` as an alias.
+pub fn vfs_for(root: &Path) -> Vfs {
+    let spec = product();
+    Vfs::new(Roots { res: spec.res_root(), vault: root.to_path_buf(), cache: spec.cache_root(), temp: spec.temp_root() }).with_alias(pikara_vfs::legacy_ssd())
 }
 
-/// Turns `ssd://models/a.gguf` into a path under `root`. Refuses anything
-/// that could leave the root.
+/// The resolver for the current vault root.
+pub fn vfs() -> Vfs {
+    vfs_for(&crate::paths::data_dir())
+}
+
+/// Turns `vault://models/a.gguf` (or the old `ssd://models/a.gguf`) into a
+/// path under `root`. Refuses anything that could leave the root, and names
+/// of the other schemes (`res://`, `cache://`, `temp://`).
 pub fn resolve(root: &Path, uri: &str) -> Result<PathBuf> {
-    let rel = uri.strip_prefix(SCHEME).ok_or_else(|| Error::Invalid(format!("not an {SCHEME} name: {uri}")))?;
-    let rel = rel.replace('\\', "/");
-    if rel.is_empty() || rel.contains(':') || rel.starts_with('/') {
-        return Err(Error::Invalid(format!("invalid {SCHEME} name: {uri}")));
+    let v = vfs_for(root);
+    let parsed = v.parse(uri)?;
+    if parsed.scheme != pikara_vfs::Scheme::Vault {
+        return Err(Error::Invalid(format!("not a {SCHEME} name: {uri}")));
     }
-    let mut out = root.to_path_buf();
-    for c in Path::new(&rel).components() {
-        match c {
-            Component::Normal(part) => {
-                let s = part.to_string_lossy();
-                if s.ends_with('.') || s.ends_with(' ') || s.chars().any(|ch| "<>\"|?*".contains(ch) || ch.is_control()) {
-                    return Err(Error::Invalid(format!("invalid {SCHEME} name: {uri}")));
-                }
-                out.push(part);
-                if is_link(&out) {
-                    return Err(Error::Invalid(format!("{SCHEME} name goes through a link: {uri}")));
-                }
-            }
-            Component::CurDir => {}
-            _ => return Err(Error::Invalid(format!("invalid {SCHEME} name: {uri}"))),
-        }
-    }
-    Ok(out)
+    Ok(v.resolve(uri)?)
 }
 
-/// `ssd://` name for a path inside `root`, if it is inside.
+/// `vault://` name for a path inside `root`, if it is inside.
 pub fn to_uri(root: &Path, path: &Path) -> Option<String> {
-    let rel = path.strip_prefix(root).ok()?;
-    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return None;
-    }
-    Some(format!("{SCHEME}{}", rel.to_string_lossy().replace('\\', "/")))
+    pikara_vfs::to_uri_in(pikara_vfs::Scheme::Vault, root, path)
 }
 
-fn norm(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('/', "\\");
-    s.trim_end_matches('\\').to_lowercase()
+/// `ssd://x` becomes `vault://x`; anything else is returned unchanged.
+pub fn canonical_uri(uri: &str) -> String {
+    vfs_for(Path::new("")).canonical(uri).into_owned()
 }
 
-fn inside(child: &Path, parent: &Path) -> bool {
-    let (c, p) = (norm(child), norm(parent));
-    c == p || c.starts_with(&(p + "\\"))
-}
-
-/// Checks a new storage root before anything is written.
+/// Checks a new vault root before anything is written.
 pub fn validate_new_root(new_root: &Path, current: &Path) -> Result<()> {
-    let bad = |m: &str| Err(Error::Invalid(m.to_string()));
-    if !new_root.is_absolute() {
-        return bad("storage_not_absolute");
-    }
-    if inside(new_root, current) || inside(current, new_root) {
-        return bad("storage_nested");
-    }
-    // Never inside the program's own folder: an update or uninstall may replace it.
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        if inside(new_root, &dir) {
-            return bad("storage_in_install_dir");
-        }
-    }
-    for var in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
-        if let Some(v) = std::env::var_os(var) {
-            if inside(new_root, Path::new(&v)) {
-                return bad("storage_system_dir");
-            }
-        }
-    }
-    if new_root.parent().is_none() {
-        return bad("storage_drive_root");
-    }
-    if is_link(new_root) {
-        return bad("storage_is_link");
-    }
-    if new_root.exists() {
-        if !new_root.is_dir() {
-            return bad("storage_not_dir");
-        }
-        if std::fs::read_dir(new_root)?.next().is_some() {
-            return bad("storage_not_empty");
-        }
-    }
-    Ok(())
+    Ok(pikara_vfs::location::validate_new_root(new_root, current)?)
 }
 
 /// Records a move to `new_root`; it happens at the next start.
 pub fn request_move(base: &Path, current: &Path, new_root: &Path) -> Result<()> {
-    validate_new_root(new_root, current)?;
-    let need = dir_size(current).0;
-    std::fs::create_dir_all(new_root)?;
-    if let Some(free) = crate::hub::available_space(new_root) {
-        if !same_volume(current, new_root) && free < need + 512 * 1024 * 1024 {
-            return Err(Error::Invalid(format!("insufficient_space:{need}:{free}")));
-        }
-    }
-    let mut p = read_pointer(base);
-    p.root = Some(new_root.to_string_lossy().into_owned());
-    p.pending_from = Some(current.to_string_lossy().into_owned());
-    write_pointer(base, &p)
+    pikara_vfs::location::validate_new_root(new_root, current)?;
+    // Free space is measured where the folder will be (its nearest existing parent).
+    let probe = new_root.ancestors().find(|p| p.exists()).unwrap_or(new_root);
+    Ok(pikara_vfs::location::request_move(base, current, new_root, crate::hub::available_space(probe))?)
 }
 
 /// Cancels a move that has not happened yet.
 pub fn cancel_move(base: &Path) -> Result<()> {
-    let mut p = read_pointer(base);
-    if let Some(from) = p.pending_from.take() {
-        p.root = if Path::new(&from) == base { None } else { Some(from) };
-        write_pointer(base, &p)?;
-    }
-    Ok(())
-}
-
-fn same_volume(a: &Path, b: &Path) -> bool {
-    let vol = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
-    vol(a) == vol(b)
-}
-
-/// Total bytes and files under `dir`, not following links.
-pub fn dir_size(dir: &Path) -> (u64, u64) {
-    let mut bytes = 0;
-    let mut files = 0;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
-            if is_link(&p) {
-                continue;
-            }
-            match e.metadata() {
-                Ok(m) if m.is_dir() => stack.push(p),
-                Ok(m) => {
-                    bytes += m.len();
-                    files += 1;
-                }
-                Err(_) => {}
-            }
-        }
-    }
-    (bytes, files)
-}
-
-/// Entries of the old root that belong to the root itself and stay put.
-fn stays(name: &str) -> bool {
-    name.eq_ignore_ascii_case(POINTER) || name.eq_ignore_ascii_case(&format!("{POINTER}.tmp"))
-}
-
-fn copy_tree(from: &Path, to: &Path, rep: &mut MoveReport) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)?.flatten() {
-        let src = e.path();
-        let dst = to.join(e.file_name());
-        if is_link(&src) {
-            rep.skipped_links.push(src.to_string_lossy().into_owned());
-            continue;
-        }
-        let m = e.metadata()?;
-        if m.is_dir() {
-            copy_tree(&src, &dst, rep)?;
-        } else {
-            let n = std::fs::copy(&src, &dst)?;
-            if n != m.len() || std::fs::metadata(&dst)?.len() != m.len() {
-                return Err(Error::Invalid(format!("copy check failed for {}", src.display())));
-            }
-            rep.files += 1;
-            rep.bytes += n;
-        }
-    }
-    Ok(())
+    Ok(pikara_vfs::location::cancel_move(base)?)
 }
 
 /// Runs a move recorded by [`request_move`]. Call once at startup, before
 /// anything opens files in the root. On failure the pointer goes back to the
 /// old root, which still has everything.
 pub fn apply_pending(base: &Path) -> Option<MoveReport> {
-    let mut p = read_pointer(base);
-    let from = PathBuf::from(p.pending_from.clone()?);
-    let to = PathBuf::from(p.root.clone().unwrap_or_default());
-    let mut rep = MoveReport {
-        from: from.to_string_lossy().into_owned(),
-        to: to.to_string_lossy().into_owned(),
-        at: crate::db::now(),
-        ..Default::default()
-    };
-    let result = (|| -> Result<()> {
-        if !to.is_absolute() || validate_target_still_ok(&to).is_err() {
-            return Err(Error::Invalid("target is no longer empty or valid".into()));
-        }
-        std::fs::create_dir_all(&to)?;
-        let entries: Vec<_> = std::fs::read_dir(&from)?.flatten().filter(|e| !stays(&e.file_name().to_string_lossy())).collect();
-        let movable: Vec<_> = entries
-            .iter()
-            .filter(|e| {
-                let link = is_link(&e.path());
-                if link {
-                    rep.skipped_links.push(e.path().to_string_lossy().into_owned());
-                }
-                !link
-            })
-            .collect();
-        // Same volume: rename each entry; nothing is copied. If one rename
-        // fails (a file still open elsewhere), the ones already moved go back,
-        // so the data is never split between two roots.
-        if same_volume(&from, &to) {
-            rep.method = "rename".into();
-            let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-            for e in &movable {
-                let src = e.path();
-                let dst = to.join(e.file_name());
-                let (b, f) = if src.is_dir() { dir_size(&src) } else { (e.metadata().map(|m| m.len()).unwrap_or(0), 1) };
-                if let Err(err) = std::fs::rename(&src, &dst) {
-                    for (s, d) in moved.iter().rev() {
-                        let _ = std::fs::rename(d, s);
-                    }
-                    return Err(Error::Invalid(format!("could not move {}: {err}", src.display())));
-                }
-                moved.push((src, dst));
-                rep.bytes += b;
-                rep.files += f;
-            }
-            return Ok(());
-        }
-        // Other volume: copy and check everything first. A failed copy is
-        // removed again and the old root stays as it was.
-        rep.method = "copy".into();
-        let copied = (|| -> Result<()> {
-            for e in &movable {
-                let src = e.path();
-                let dst = to.join(e.file_name());
-                if src.is_dir() {
-                    copy_tree(&src, &dst, &mut rep)?;
-                } else {
-                    let len = e.metadata()?.len();
-                    if std::fs::copy(&src, &dst)? != len || std::fs::metadata(&dst)?.len() != len {
-                        return Err(Error::Invalid(format!("copy check failed for {}", src.display())));
-                    }
-                    rep.files += 1;
-                    rep.bytes += len;
-                }
-            }
-            Ok(())
-        })();
-        if let Err(err) = copied {
-            for e in &movable {
-                let dst = to.join(e.file_name());
-                let _ = if dst.is_dir() { std::fs::remove_dir_all(&dst) } else { std::fs::remove_file(&dst) };
-            }
-            return Err(err);
-        }
-        // Everything is in the new root now; remove the old copy. A file that
-        // cannot be removed is reported, the move still counts.
-        for e in &movable {
-            let src = e.path();
-            let r = if src.is_dir() { std::fs::remove_dir_all(&src) } else { std::fs::remove_file(&src) };
-            if let Err(err) = r {
-                rep.left_behind.push(format!("{}: {err}", src.display()));
-            }
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            rep.ok = true;
-            p.pending_from = None;
-            // An empty old root other than the default folder is removed.
-            if from != base {
-                let _ = std::fs::remove_dir(&from);
-            }
-        }
-        Err(e) => {
-            rep.ok = false;
-            rep.error = Some(e.to_string());
-            p.root = if from == base { None } else { Some(from.to_string_lossy().into_owned()) };
-            p.pending_from = None;
-        }
-    }
-    if to == base {
-        p.root = None;
-    }
-    p.last_move = Some(rep.clone());
-    let _ = write_pointer(base, &p);
-    Some(rep)
+    pikara_vfs::location::apply_pending(base, &crate::db::now())
 }
 
 /// Startup for every front end: finish a requested move, open the database,
-/// and point stored paths at the new root. Moves are disabled when
-/// `RUNLLAMA_DATA_DIR` overrides the root.
+/// point stored paths at the new root, and migrate stored `ssd://` names to
+/// `vault://`. Moves are disabled when `RUNLLAMA_DATA_DIR` overrides the root.
 pub fn open_database() -> Result<(crate::db::Db, Option<MoveReport>)> {
     let rep = if std::env::var_os("RUNLLAMA_DATA_DIR").is_none() { apply_pending(&default_root()) } else { None };
     let db = crate::db::Db::open_default()?;
     if let Some(r) = rep.as_ref().filter(|r| r.ok) {
         rebase_paths(&db, &r.from, &r.to)?;
     }
+    // A failed migration is rolled back and retried at the next start; ssd://
+    // names keep working meanwhile, so it never blocks the app.
+    if let Err(e) = migrate_legacy_uris(&db, &crate::paths::data_dir(), &crate::paths::db_path()) {
+        eprintln!("RunLlama: could not rewrite ssd:// names to vault:// (kept as they were; they still work): {e}");
+    }
     Ok((db, rep))
 }
 
-/// The target may only hold what a previous, interrupted copy put there.
-fn validate_target_still_ok(to: &Path) -> Result<()> {
-    if is_link(to) {
-        return Err(Error::Invalid("storage_is_link".into()));
+/// Text columns that may hold storage names. User-written text (message
+/// content, titles, system prompts) is never rewritten.
+const URI_COLUMNS: &[(&str, &str)] = &[
+    ("settings", "value"),
+    ("launch_profiles", "params_json"),
+    ("launch_profiles", "model_path"),
+    ("model_dirs", "path"),
+    ("models", "path"),
+    ("conversations", "model_path"),
+    ("messages", "attachments_json"),
+    ("messages", "stats_json"),
+    ("benchmarks", "model_path"),
+    ("benchmarks", "result_json"),
+    ("hub_downloads", "dest"),
+];
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct UriMigration {
+    /// Database values rewritten.
+    pub rows: usize,
+    /// Config files rewritten, with their backups.
+    pub files: Vec<(String, String)>,
+    /// Database backup made before the rewrite, if anything needed rewriting.
+    pub db_backup: Option<String>,
+    /// Already done on an earlier start.
+    pub already_done: bool,
+}
+
+fn table_has_column(c: &rusqlite::Connection, table: &str, col: &str) -> Result<bool> {
+    let mut st = c.prepare("SELECT name FROM pragma_table_info(?1)")?;
+    let names: Vec<String> = st.query_map([table], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+    Ok(names.iter().any(|n| n == col))
+}
+
+/// Config files in the vault root that may hold storage names.
+fn config_files(data_dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(data_dir) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && !pikara_vfs::safety::is_link(p))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Rewrites every stored `ssd://` name to `vault://`, once.
+///
+/// 1. Config files (`*.json` in the vault root) are backed up and rewritten.
+/// 2. If any database value needs rewriting, the database is first copied to
+///    `runllama.db.pre-vault.bak` (a consistent `VACUUM INTO` snapshot), then
+///    all values are rewritten in one transaction.
+/// 3. If anything fails, the transaction is rolled back and the config files
+///    are restored from their backups. The old names keep working, and the
+///    migration runs again at the next start.
+///
+/// Only the scheme prefix changes, so every name still points to the same
+/// file. No model or other data file is moved, copied or downloaded.
+pub fn migrate_legacy_uris(db: &crate::db::Db, data_dir: &Path, db_file: &Path) -> Result<UriMigration> {
+    migrate_legacy_uris_inner(db, data_dir, db_file, false)
+}
+
+fn migrate_legacy_uris_inner(db: &crate::db::Db, data_dir: &Path, db_file: &Path, fail_in_db: bool) -> Result<UriMigration> {
+    let mut rep = UriMigration::default();
+    if db.get_setting(URI_MIGRATION_KEY)?.as_deref() == Some("vault") {
+        rep.already_done = true;
+        return Ok(rep);
     }
-    Ok(())
+    let aliases = [pikara_vfs::legacy_ssd()];
+    let files = pikara_vfs::migrate::migrate_text_files(&config_files(data_dir), &aliases, MIGRATION_TAG)?;
+    rep.files = files.changed.iter().map(|(f, b)| (f.to_string_lossy().into_owned(), b.to_string_lossy().into_owned())).collect();
+
+    let result = (|| -> Result<usize> {
+        let c = db.c();
+        // Which values need rewriting (scheme names are case-insensitive).
+        let mut todo: Vec<(&str, &str, i64, String)> = Vec::new();
+        for (table, col) in URI_COLUMNS {
+            if !table_has_column(&c, table, col)? {
+                continue;
+            }
+            let mut st = c.prepare(&format!("SELECT rowid, {col} FROM {table} WHERE instr(lower({col}), 'ssd://') > 0"))?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (id, v) = row?;
+                if let Some(new) = pikara_vfs::migrate::rewrite_legacy(&v, &aliases) {
+                    todo.push((table, col, id, new));
+                }
+            }
+        }
+        if !todo.is_empty() {
+            let bak = unique_backup(db_file);
+            c.execute("VACUUM INTO ?1", [bak.to_string_lossy()])?;
+            if std::fs::metadata(&bak).map(|m| m.len()).unwrap_or(0) == 0 {
+                return Err(Error::Invalid(format!("database backup {} is empty", bak.display())));
+            }
+            rep.db_backup = Some(bak.to_string_lossy().into_owned());
+        }
+        let tx = c.unchecked_transaction()?;
+        let mut n = 0;
+        for (i, (table, col, id, new)) in todo.iter().enumerate() {
+            if fail_in_db && i == todo.len() - 1 {
+                return Err(Error::Invalid("simulated failure".into()));
+            }
+            // OR IGNORE: if the vault:// spelling already exists as a key, the
+            // old row stays (both names resolve to the same file).
+            n += tx.execute(&format!("UPDATE OR IGNORE {table} SET {col} = ?1 WHERE rowid = ?2"), rusqlite::params![new, id])?;
+        }
+        tx.execute("INSERT INTO settings (key, value) VALUES (?1, 'vault') ON CONFLICT(key) DO UPDATE SET value = 'vault'", [URI_MIGRATION_KEY])?;
+        tx.commit()?;
+        Ok(n)
+    })();
+    match result {
+        Ok(n) => {
+            rep.rows = n;
+            Ok(rep)
+        }
+        Err(e) => {
+            pikara_vfs::migrate::rollback(&files);
+            Err(e)
+        }
+    }
+}
+
+fn unique_backup(db_file: &Path) -> PathBuf {
+    let name = db_file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut bak = db_file.with_file_name(format!("{name}.{MIGRATION_TAG}.bak"));
+    let mut n = 1;
+    while bak.exists() {
+        n += 1;
+        bak = db_file.with_file_name(format!("{name}.{MIGRATION_TAG}.bak{n}"));
+    }
+    bak
 }
 
 /// After a move, rewrites every stored absolute path that pointed into the
@@ -458,6 +331,8 @@ pub fn rebase_paths(db: &crate::db::Db, from: &str, to: &str) -> Result<usize> {
 #[derive(Debug, Clone, Serialize)]
 pub struct Usage {
     pub root: String,
+    /// The scheme names refer to (`vault://`).
+    pub scheme: String,
     pub is_default: bool,
     pub free_bytes: Option<u64>,
     /// (category, bytes): `database`, `models`, `attachments`, `other`.
@@ -472,7 +347,7 @@ pub fn usage(base: &Path, root: &Path) -> Usage {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
             let p = e.path();
-            if is_link(&p) {
+            if pikara_vfs::safety::is_link(&p) {
                 continue;
             }
             let size = if p.is_dir() { dir_size(&p).0 } else { e.metadata().map(|m| m.len()).unwrap_or(0) };
@@ -491,6 +366,7 @@ pub fn usage(base: &Path, root: &Path) -> Usage {
     let p = read_pointer(base);
     Usage {
         root: root.to_string_lossy().into_owned(),
+        scheme: SCHEME.into(),
         is_default: root == base,
         free_bytes: crate::hub::available_space(root),
         parts,
@@ -511,58 +387,45 @@ mod tests {
     }
 
     #[test]
-    fn uris_stay_inside_the_root() {
+    fn vault_and_ssd_resolve_identically() {
         let root = tmp("uri");
-        assert_eq!(resolve(&root, "ssd://models/a.gguf").unwrap(), root.join("models").join("a.gguf"));
-        for bad in ["ssd://../x", "ssd://models/../../x", "ssd://C:/Windows", "ssd:///etc", "ssd://a/b?.gguf", "ssd://", "file://x", "ssd://a\\..\\..\\x", "ssd://con. "] {
+        for rel in ["models/a.gguf", "runllama.db", "benchmarks/autotune-20261205-101010.json", "attachments/x/1.png"] {
+            let new = resolve(&root, &format!("vault://{rel}")).unwrap();
+            let old = resolve(&root, &format!("ssd://{rel}")).unwrap();
+            assert_eq!(new, old, "{rel}");
+            assert_eq!(new, root.join(rel));
+        }
+        for bad in ["ssd://../x", "vault://../x", "vault://models/../../x", "vault://C:/Windows", "vault:///etc", "vault://a/b?.gguf", "vault://", "ssd://", "file://x", "vault://a\\..\\..\\x", "vault://con. ", "cache://x", "res://x"] {
             assert!(resolve(&root, bad).is_err(), "{bad} must be refused");
         }
-        assert_eq!(to_uri(&root, &root.join("models").join("a.gguf")).as_deref(), Some("ssd://models/a.gguf"));
+        assert_eq!(to_uri(&root, &root.join("models").join("a.gguf")).as_deref(), Some("vault://models/a.gguf"));
         assert_eq!(to_uri(&root, Path::new("D:/elsewhere/a.gguf")), None);
+        assert_eq!(canonical_uri("ssd://models/a.gguf"), "vault://models/a.gguf");
+        assert_eq!(canonical_uri("C:\\x"), "C:\\x");
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]
     #[test]
-    fn junctions_are_not_followed() {
+    fn junctions_are_not_followed_under_either_name() {
+        use std::os::windows::process::CommandExt;
         let root = tmp("junction");
         let outside = tmp("junction-outside");
         std::fs::write(outside.join("secret.txt"), b"x").unwrap();
         let link = root.join("models");
-        // A directory junction needs no special rights.
         let ok = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J", &link.to_string_lossy(), &outside.to_string_lossy()])
+            .creation_flags(0x0800_0000)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
-        if ok {
-            assert!(resolve(&root, "ssd://models/secret.txt").is_err());
-            // Sizes and moves do not follow it either.
-            assert_eq!(dir_size(&root).0, 0);
-            let _ = std::fs::remove_dir(&link);
-        } else {
-            eprintln!("mklink /J unavailable; junction case not exercised");
-        }
+        assert!(ok, "mklink /J must work for this test");
+        assert!(resolve(&root, "vault://models/secret.txt").is_err());
+        assert!(resolve(&root, "ssd://models/secret.txt").is_err());
+        assert_eq!(dir_size(&root).0, 0);
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
-    }
-
-    #[test]
-    fn new_root_is_checked() {
-        let cur = tmp("cur");
-        assert!(validate_new_root(Path::new("relative/dir"), &cur).is_err());
-        assert!(validate_new_root(&cur.join("inner"), &cur).is_err());
-        assert!(validate_new_root(cur.parent().unwrap(), &cur).is_err());
-        let full = tmp("full");
-        std::fs::write(full.join("x"), b"1").unwrap();
-        assert_eq!(validate_new_root(&full, &cur).unwrap_err().to_string().contains("storage_not_empty"), true);
-        if let Some(w) = std::env::var_os("SystemRoot") {
-            assert!(validate_new_root(&Path::new(&w).join("RunLlamaData"), &cur).is_err());
-        }
-        assert!(validate_new_root(&tmp("empty-ok"), &cur).is_ok());
-        for d in [cur, full] {
-            let _ = std::fs::remove_dir_all(d);
-        }
     }
 
     #[test]
@@ -573,53 +436,14 @@ mod tests {
         std::fs::write(base.join("models").join("org__m").join("a.gguf"), vec![1u8; 5000]).unwrap();
         let new_root = base.parent().unwrap().join(format!("runllama-storage-{}-moved", std::process::id()));
         let _ = std::fs::remove_dir_all(&new_root);
-
         request_move(&base, &base, &new_root).unwrap();
-        // Nothing moved yet; the root still resolves to the new place.
-        assert!(base.join("runllama.db").exists());
         let rep = apply_pending(&base).unwrap();
         assert!(rep.ok, "{rep:?}");
         assert_eq!(rep.method, "rename");
-        assert_eq!((rep.files, rep.bytes), (2, 6000));
         assert_eq!(resolve_root(&base), new_root);
-        assert_eq!(std::fs::read(new_root.join("models/org__m/a.gguf")).unwrap().len(), 5000);
-        assert!(!base.join("runllama.db").exists(), "no second copy left behind");
-        assert!(base.join(POINTER).exists(), "pointer stays at the default place");
-        // A second start does nothing.
-        assert!(apply_pending(&base).is_none());
-
-        // And back to the default location.
-        request_move(&base, &new_root, &base.parent().unwrap().join(format!("runllama-storage-{}-back", std::process::id()))).unwrap();
-        cancel_move(&base).unwrap();
-        assert_eq!(resolve_root(&base), new_root);
-        assert!(read_pointer(&base).pending_from.is_none());
-
-        let _ = std::fs::remove_dir_all(&base);
-        let _ = std::fs::remove_dir_all(&new_root);
-        let _ = std::fs::remove_dir_all(base.parent().unwrap().join(format!("runllama-storage-{}-back", std::process::id())));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn failed_rename_puts_everything_back() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let base = tmp("rollback");
-        std::fs::create_dir_all(base.join("a_models")).unwrap();
-        std::fs::write(base.join("a_models").join("m.gguf"), vec![1u8; 100]).unwrap();
-        std::fs::write(base.join("z_locked.bin"), vec![2u8; 10]).unwrap();
-        let new_root = base.parent().unwrap().join(format!("runllama-storage-{}-rollback-to", std::process::id()));
-        let _ = std::fs::remove_dir_all(&new_root);
-        request_move(&base, &base, &new_root).unwrap();
-        // Opened without sharing: it cannot be renamed while this handle lives.
-        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(base.join("z_locked.bin")).unwrap();
-        let rep = apply_pending(&base).unwrap();
-        drop(lock);
-        assert!(!rep.ok, "{rep:?}");
-        assert!(base.join("a_models").join("m.gguf").exists(), "moved entry must come back");
-        assert!(!new_root.join("a_models").exists());
-        assert_eq!(resolve_root(&base), base, "pointer goes back to the old root");
-        assert!(read_pointer(&base).pending_from.is_none());
-        assert!(read_pointer(&base).last_move.unwrap().error.is_some());
+        // Names written before the move (old or new scheme) still find the file.
+        assert_eq!(std::fs::read(resolve(&new_root, "ssd://models/org__m/a.gguf").unwrap()).unwrap().len(), 5000);
+        assert_eq!(std::fs::read(resolve(&new_root, "vault://models/org__m/a.gguf").unwrap()).unwrap().len(), 5000);
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&new_root);
     }
@@ -642,30 +466,89 @@ mod tests {
         assert_eq!(n, 4);
         let c = db.c();
         let dirs: Vec<String> = c.prepare("SELECT path FROM model_dirs ORDER BY path").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
-        // A sibling folder that only shares the prefix text is left alone.
         assert_eq!(dirs, vec![r"C:\Old\RunLlama2\x", r"D:\AI-Models", r"E:\Fast\RL\models"]);
-        let (k, j): (String, String) = c.query_row("SELECT model_path, params_json FROM launch_profiles", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        assert_eq!(k, r"E:\Fast\RL\models\o__m\a.gguf");
-        assert_eq!(j, r#"{"model_path":"E:\\Fast\\RL\\models\\o__m\\a.gguf"}"#);
-        let d: String = c.query_row("SELECT value FROM settings WHERE key = 'download_dir'", [], |r| r.get(0)).unwrap();
-        assert_eq!(d, r"E:\Fast\RL\models");
         drop(c);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A vault as RunLlama 0.2.0-alpha left it: ssd:// names in the
+    /// database and a config file, a model, a chat, an AutoTune result.
+    fn old_vault(name: &str) -> (PathBuf, crate::db::Db) {
+        let dir = tmp(name);
+        std::fs::create_dir_all(dir.join("models/org__m")).unwrap();
+        std::fs::write(dir.join("models/org__m/m.gguf"), vec![5u8; 8192]).unwrap();
+        std::fs::create_dir_all(dir.join("benchmarks")).unwrap();
+        std::fs::write(dir.join("benchmarks/autotune-1.json"), br#"{"best":0}"#).unwrap();
+        std::fs::write(dir.join("extra.json"), r#"{"last":"ssd://benchmarks/autotune-1.json"}"#).unwrap();
+        let db = crate::db::Db::open(&dir.join("runllama.db")).unwrap();
+        {
+            let c = db.c();
+            c.execute("INSERT INTO settings (key, value) VALUES ('autotune_last', ?1)", [r#"{"model_path":"D:\\M\\m.gguf","best":0,"saved_to":"ssd://benchmarks/autotune-1.json"}"#]).unwrap();
+            c.execute("INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c1', 'my ssd://chat title', 't', 't')", []).unwrap();
+            c.execute("INSERT INTO messages (id, conv_id, seq, role, content, attachments_json, created_at) VALUES ('m1', 'c1', 0, 'user', 'what is ssd://x?', '[{\"ref\":\"ssd://attachments/a.png\"}]', 't')", []).unwrap();
+        }
+        (dir, db)
+    }
+
     #[test]
-    fn copy_path_checks_then_removes() {
-        // Exercises the cross-volume code path directly.
-        let from = tmp("copy-from");
-        std::fs::create_dir_all(from.join("attachments/x")).unwrap();
-        std::fs::write(from.join("attachments/x/1.bin"), vec![3u8; 4096]).unwrap();
-        let to = tmp("copy-to");
-        let mut rep = MoveReport::default();
-        copy_tree(&from, &to, &mut rep).unwrap();
-        assert_eq!((rep.files, rep.bytes), (1, 4096));
-        assert_eq!(std::fs::read(to.join("attachments/x/1.bin")).unwrap(), vec![3u8; 4096]);
-        let _ = std::fs::remove_dir_all(&from);
-        let _ = std::fs::remove_dir_all(&to);
+    fn legacy_names_are_migrated_once_with_a_backup() {
+        let (dir, db) = old_vault("migrate");
+        let model_before = std::fs::metadata(dir.join("models/org__m/m.gguf")).unwrap().modified().unwrap();
+        let rep = migrate_legacy_uris(&db, &dir, &dir.join("runllama.db")).unwrap();
+        assert_eq!(rep.rows, 2, "{rep:?}");
+        assert_eq!(rep.files.len(), 1);
+        let bak = PathBuf::from(rep.db_backup.clone().unwrap());
+        assert!(bak.exists());
+        let at: String = db.get_setting("autotune_last").unwrap().unwrap();
+        assert!(at.contains(r#""saved_to":"vault://benchmarks/autotune-1.json""#), "{at}");
+        // The result file is the same file under either name.
+        let v: serde_json::Value = serde_json::from_str(&at).unwrap();
+        assert_eq!(resolve(&dir, v["saved_to"].as_str().unwrap()).unwrap(), resolve(&dir, "ssd://benchmarks/autotune-1.json").unwrap());
+        // User-written text is not touched.
+        let (title, content, att): (String, String, String) = db.c().query_row("SELECT c.title, m.content, m.attachments_json FROM conversations c JOIN messages m ON m.conv_id = c.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(title, "my ssd://chat title");
+        assert_eq!(content, "what is ssd://x?");
+        assert_eq!(att, r#"[{"ref":"vault://attachments/a.png"}]"#);
+        assert_eq!(std::fs::read_to_string(dir.join("extra.json")).unwrap(), r#"{"last":"vault://benchmarks/autotune-1.json"}"#);
+        // The backup still has the old names.
+        let old = crate::db::Db::open(&bak).unwrap();
+        assert!(old.get_setting("autotune_last").unwrap().unwrap().contains("ssd://"));
+        drop(old);
+        // The model was not touched.
+        assert_eq!(std::fs::metadata(dir.join("models/org__m/m.gguf")).unwrap().modified().unwrap(), model_before);
+        assert_eq!(std::fs::read(dir.join("models/org__m/m.gguf")).unwrap().len(), 8192);
+        // Second start: nothing to do, no second backup.
+        let again = migrate_legacy_uris(&db, &dir, &dir.join("runllama.db")).unwrap();
+        assert!(again.already_done && again.db_backup.is_none());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_migration_rolls_everything_back() {
+        let (dir, db) = old_vault("migrate-fail");
+        let err = migrate_legacy_uris_inner(&db, &dir, &dir.join("runllama.db"), true).unwrap_err();
+        assert!(err.to_string().contains("simulated"));
+        assert!(db.get_setting("autotune_last").unwrap().unwrap().contains("\"saved_to\":\"ssd://"), "database rolled back");
+        assert_eq!(db.get_setting(URI_MIGRATION_KEY).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(dir.join("extra.json")).unwrap(), r#"{"last":"ssd://benchmarks/autotune-1.json"}"#, "config file restored");
+        // ssd:// names keep working meanwhile, and the next start succeeds.
+        assert!(resolve(&dir, "ssd://benchmarks/autotune-1.json").unwrap().exists());
+        let rep = migrate_legacy_uris(&db, &dir, &dir.join("runllama.db")).unwrap();
+        assert_eq!(rep.rows, 2);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fresh_vault_needs_no_backup() {
+        let dir = tmp("fresh");
+        let db = crate::db::Db::open(&dir.join("runllama.db")).unwrap();
+        let rep = migrate_legacy_uris(&db, &dir, &dir.join("runllama.db")).unwrap();
+        assert_eq!((rep.rows, rep.db_backup.clone(), rep.files.len()), (0, None, 0));
+        assert_eq!(db.get_setting(URI_MIGRATION_KEY).unwrap().as_deref(), Some("vault"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-/// The storage root (`ssd://`): `%APPDATA%\RunLlama` unless the user moved
-/// it (see [`crate::storage`]). Fixed for the life of the process, so a move
+/// The vault root (`vault://`, formerly `ssd://`): `%APPDATA%\RunLlama`
+/// unless the user moved it (see [`crate::storage`]). Fixed for the life of the process, so a move
 /// requested now only applies at the next start. Override with
 /// `RUNLLAMA_DATA_DIR` (tests, portable use).
 pub fn data_dir() -> PathBuf {

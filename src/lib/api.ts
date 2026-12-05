@@ -141,7 +141,7 @@ export interface DlTask {
 export interface PoolBudget { is_estimate: boolean; need: number; vram_free: number; ram_available: number; available: number; ok: boolean }
 export interface MoveReport { from: string; to: string; files: number; bytes: number; method: string; ok: boolean; error: string | null; skipped_links: string[]; left_behind: string[]; at: string }
 export interface StorageInfo {
-  root: string; is_default: boolean; free_bytes: number | null; parts: [string, number][];
+  root: string; scheme?: string; is_default: boolean; free_bytes: number | null; parts: [string, number][];
   pending_move_to: string | null; last_move: MoveReport | null; overridden: boolean;
 }
 export interface Residue { path: string; size: number; reason: "old_binary" | "leftover" }
@@ -162,6 +162,7 @@ export const api = {
   storageInfo: () => invoke<StorageInfo>("storage_info"),
   storageMove: (newRoot: string) => invoke<StorageInfo>("storage_move", { newRoot }),
   storageCancelMove: () => invoke<StorageInfo>("storage_cancel_move"),
+  storageResolve: (uri: string) => invoke<string>("storage_resolve", { uri }),
   appRestart: () => invoke<void>("app_restart"),
   cleanupScan: () => invoke<Residue[]>("cleanup_scan"),
   cleanupRemove: (paths: string[]) => invoke<CleanupReport>("cleanup_remove", { paths }),

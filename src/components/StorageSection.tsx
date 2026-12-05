@@ -7,7 +7,7 @@ import { bytes, fileSize } from "../lib/format";
 import type { TKey } from "../lib/i18n";
 import { useStore } from "../lib/store";
 
-/** `ssd://` storage root: where it is, what uses the space, and moving it. */
+/** `vault://` storage root (formerly `ssd://`): where it is, what uses the space, and moving it. */
 export default function StorageSection() {
   const { t, toast } = useStore();
   const [info, setInfo] = useState<StorageInfo | null>(null);
@@ -55,7 +55,7 @@ export default function StorageSection() {
       <h2>{t("st_title")}</h2>
       <div className="panel panel-pad">
         <div className="row" style={{ marginBottom: 10 }}>
-          <span className="mono selectable grow ellipsis" title={info.root}>ssd:// → {info.root}</span>
+          <span className="mono selectable grow ellipsis" title={info.root}>{info.scheme ?? "vault://"} → {info.root}</span>
           {!info.overridden && !info.pending_move_to && <button className="btn sm" onClick={() => void move()}><FolderInput size={13} />{t("st_move")}</button>}
         </div>
         <dl className="kv small">
@@ -81,6 +81,7 @@ export default function StorageSection() {
           </div>
         )}
         <div className="faint small" style={{ marginTop: 10 }}>{t("st_hint")}</div>
+        <div className="faint small" style={{ marginTop: 4 }}>{t("st_vault_note")}</div>
         {residue.length > 0 && (
           <div className="note warn" style={{ marginTop: 10 }}>
             <div className="row">

@@ -65,7 +65,7 @@ pub struct TuneResult {
     /// Index of the trial with the highest generation speed, if any succeeded.
     pub best: Option<usize>,
     pub cancelled: bool,
-    /// `ssd://benchmarks/...` file the result was written to.
+    /// `vault://benchmarks/...` file the result was written to.
     pub saved_to: Option<String>,
 }
 
@@ -151,7 +151,7 @@ pub fn combination(base: &LaunchParams, trials: &[TuneTrial]) -> Option<(String,
     (changes.len() > 1).then(|| (format!("{}+{}", a.label, b.label), changes, p))
 }
 
-/// Writes a result to `ssd://benchmarks/<kind>-<time>.json` and returns the path.
+/// Writes a result to `vault://benchmarks/<kind>-<time>.json` and returns the path.
 pub fn save_to_storage(kind: &str, value: &impl Serialize) -> Option<std::path::PathBuf> {
     let dir = crate::paths::data_dir().join("benchmarks");
     std::fs::create_dir_all(&dir).ok()?;

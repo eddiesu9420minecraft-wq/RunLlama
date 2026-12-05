@@ -72,6 +72,8 @@ runllama monitor                    即時硬體使用狀況
 runllama config [show|discover|add-dir|remove-dir|set-server]
 runllama remove <model>             從清單移除（--delete-file 才會刪檔）
 runllama engine <model.gguf>        實驗性：用內建的 Rust 引擎生成（CPU、llama 架構，見 docs/RUST_ENGINE.md）
+runllama storage [info|resolve <uri>|migrate-uris]
+                                    vault:// 位置與用量；把名稱轉成路徑（ssd:// 也可以）
 ```
 
 `<model>` 可以是檔案路徑或檔名的一部分。`pull`、`image`、`video` 尚未實作（下載模型請用桌面程式的「模型探索」與「下載管理」），執行時會明確告知並以非零代碼結束。
@@ -93,7 +95,8 @@ runllama engine <model.gguf>        實驗性：用內建的 Rust 引擎生成�
 | 多模型同時載入、記憶體預算 | ✅ 已實作，用小模型實測 |
 | 視覺模組（mmproj）動態載入與卸載 | ✅ 已實作並實測，見 docs/VISION_MODES.md |
 | 長文件問答（File Engine：依問題擷取段落並標示來源） | ✅ 已實作並實測 |
-| `ssd://` 可搬移的儲存位置、舊版殘留清理 | ✅ 已實作並實測 |
+| `vault://` 永久資料儲存位置（舊名 `ssd://`，仍可用）：可搬移、更新／解除安裝／清理都不刪除，見 docs/STORAGE.md | ✅ 已實作並實測 |
+| 舊版殘留清理（不會刪到 `vault://`） | ✅ 已實作並實測 |
 | AutoTune（實測幾組不影響輸出的啟動參數） | ✅ 已實作並實測 |
 | Agent（本機唯讀工具）、MCP 用戶端（stdio） | ✅ 已實作並實測（alpha） |
 | Rust 推論引擎 | 🧪 實驗性，只有 CLI；llama 架構、CPU，已與 llama.cpp 對照，見 docs/RUST_ENGINE.md |
@@ -122,7 +125,7 @@ RunLlama is a free, local-first desktop app and CLI for managing and running AI 
 
 Status: `v0.2.0-alpha`, in development, not released. It provides local GGUF model management, llama.cpp process management (CUDA / CPU / hybrid, tested on an RTX 4050 Laptop 6 GB), a streaming chat UI, real measured performance statistics, a benchmark with JSON/CSV/log export, hardware monitoring (Windows), and a CLI that shares the same Rust core.
 
-New in v0.2.0-alpha: Hugging Face search and downloads (pause, resume, SHA-256 check, speed limit), several models loaded at once with a memory budget, on-demand vision projector, long-document Q&A with cited sources (File Engine), a movable `ssd://` storage root, clean-up of files left by older versions, AutoTune, an agent with local read-only tools, an MCP client (stdio), and an experimental pure-Rust inference engine (CLI, llama architecture, CPU).
+New in v0.2.0-alpha: Hugging Face search and downloads (pause, resume, SHA-256 check, speed limit), several models loaded at once with a memory budget, on-demand vision projector, long-document Q&A with cited sources (File Engine), a movable `vault://` storage root (formerly `ssd://`), clean-up of files left by older versions, AutoTune, an agent with local read-only tools, an MCP client (stdio), and an experimental pure-Rust inference engine (CLI, llama architecture, CPU).
 
 Not implemented yet: ComfyUI image/video generation, voice, `runllama pull`. Vulkan, multi-GPU, manual MoE expert offload and embeddings are wired through to llama.cpp but untested. macOS and Linux have never been built or tested.
 

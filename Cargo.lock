@@ -3304,6 +3304,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikara-vfs"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3836,6 +3845,7 @@ dependencies = [
  "image",
  "nvml-wrapper",
  "pdf-extract",
+ "pikara-vfs",
  "quick-xml 0.42.0",
  "reqwest 0.12.28",
  "rusqlite",
