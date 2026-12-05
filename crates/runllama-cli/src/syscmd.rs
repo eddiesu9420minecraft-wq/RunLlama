@@ -97,17 +97,20 @@ pub fn path_contains(path: &str, dir: &str, sep: char) -> bool {
     path.split(sep).any(|e| !e.trim().is_empty() && norm(e) == d)
 }
 
-/// `path` with `dir` appended (unless present) or removed.
+/// `path` with `dir` appended (unless present) or removed. Every other entry
+/// is kept exactly as it was, empty ones included.
 pub fn path_edit(path: &str, dir: &str, sep: char, add: bool) -> String {
-    let mut parts: Vec<&str> = path.split(sep).filter(|e| !e.is_empty()).collect();
     if add {
-        if !path_contains(path, dir, sep) {
-            parts.push(dir);
+        if path_contains(path, dir, sep) {
+            return path.to_string();
         }
-    } else {
-        parts.retain(|e| !path_contains(e, dir, sep));
+        if path.is_empty() || path.ends_with(sep) {
+            return format!("{path}{dir}");
+        }
+        return format!("{path}{sep}{dir}");
     }
-    parts.join(&sep.to_string())
+    let kept: Vec<&str> = path.split(sep).filter(|e| e.trim().is_empty() || !path_contains(e, dir, sep)).collect();
+    kept.join(&sep.to_string())
 }
 
 #[cfg(windows)]
@@ -251,6 +254,8 @@ mod tests {
         assert_eq!(path_edit(&added, r"C:\Apps\RunLlama", ';', true), added);
         assert_eq!(path_edit(&added, r"C:\Apps\RunLlama\", ';', false), r"C:\Windows;%USERPROFILE%\bin;C:\Tools\");
         assert_eq!(path_edit("", "/x", ':', true), "/x");
+        assert_eq!(path_edit("a;;b;", "c", ';', true), "a;;b;c");
+        assert_eq!(path_edit("a;;c;b", "c", ';', false), "a;;b");
         if cfg!(windows) {
             assert!(path_contains(r"c:\apps\runllama", r"C:\Apps\RunLlama", ';'));
         }
