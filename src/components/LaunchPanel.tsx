@@ -3,6 +3,7 @@ import { Copy, RotateCcw, X } from "lucide-react";
 import { api, errText, type Advice, type DeviceInfo, type LaunchParams, type PoolBudget } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useStore } from "../lib/store";
+import { Fold, InfoTip } from "./ui";
 
 /** Mirrors `LaunchParams::default()` in runllama-core. */
 const DEFAULTS: Omit<LaunchParams, "model_path" | "mmproj_path"> = {
@@ -17,10 +18,9 @@ const CTX_PRESETS = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
 function NumField(p: { label: string; hint?: string; value: number; min?: number; onChange: (n: number) => void }) {
   return (
     <div className="field">
-      <label>{p.label}</label>
+      <label>{p.label}{p.hint && <> <InfoTip text={p.hint} /></>}</label>
       <input className="input" type="number" value={p.value} min={p.min}
         onChange={(e) => p.onChange(e.target.value === "" ? 0 : Number(e.target.value))} />
-      {p.hint && <span className="hint">{p.hint}</span>}
     </div>
   );
 }
@@ -112,22 +112,24 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
           <button className="btn ghost icon" onClick={close} title={t("close")}><X size={16} /></button>
         </div>
         <div className="drawer-body">
-          <h2>{t("lp_memory_plan")} <span className="badge est">{t("estimate")}</span></h2>
+          <h2>{t("lp_memory_plan")} <span className="badge est">{t("estimate")}</span> <InfoTip text={t("lp_estimate_note")} /></h2>
           {advice && (
             <div className="panel panel-pad" style={{ marginBottom: 6 }}>
+              <div className="row">
+                <span className="grow">{t("lp_suggest_layers")}</span>
+                <b style={{ fontVariantNumeric: "tabular-nums" }}>{advice.suggested_gpu_layers} / {advice.layers_total}</b>
+                <button className="btn sm" onClick={() => set({ gpu_layers: String(advice.suggested_gpu_layers) })}>{t("lp_apply")}</button>
+              </div>
+              <Fold title={t("chat_details")}>
               <dl className="kv">
                 <dt>{t("lp_model_weights")}</dt><dd>{bytes(advice.model_bytes, 2)}</dd>
                 <dt>{t("lp_kv_cache")} ({advice.ctx_size} · {advice.kv_type})</dt><dd>{bytes(advice.kv_bytes, 2)}</dd>
                 <dt>{t("lp_overhead")}</dt><dd>{bytes(advice.overhead_bytes)}</dd>
                 <dt>{t("lp_reserve")}</dt><dd>{bytes(advice.reserve_bytes)}</dd>
                 <dt>{t("lp_vram_free")}</dt><dd>{bytes(advice.vram_free, 2)} / {bytes(advice.vram_total, 2)}</dd>
-                <dt>{t("lp_suggest_layers")}</dt>
-                <dd>
-                  <span style={{ marginRight: 8 }}>{advice.suggested_gpu_layers} / {advice.layers_total}</span>
-                  <button className="btn sm" onClick={() => set({ gpu_layers: String(advice.suggested_gpu_layers) })}>{t("lp_apply")}</button>
-                </dd>
               </dl>
-              <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+              </Fold>
+              <div style={{ display: "grid", gap: 6 }}>
                 {advice.notes.map((n) => {
                   const text = noteText(n);
                   if (!text) return null;
@@ -148,7 +150,6 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
                   );
                 })}
               </div>
-              <div className="faint small" style={{ marginTop: 8 }}>{t("lp_estimate_note")}</div>
             </div>
           )}
 
@@ -164,16 +165,36 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
               </select>
             </div>
             <div className="field">
-              <label>{t("lp_gpu_layers")}</label>
+              <label>{t("lp_gpu_layers")} <InfoTip text={t("lp_gpu_layers_hint")} /></label>
               <input className="input" value={p.gpu_layers} disabled={p.device === "cpu"} onChange={(e) => set({ gpu_layers: e.target.value.trim() })} />
-              <span className="hint">{t("lp_gpu_layers_hint")}</span>
             </div>
             <div className="field">
-              <label>{t("lp_ctx")}</label>
+              <label>{t("lp_ctx")} <InfoTip text={t("lp_ctx_hint") + (model.ctx_train ? ` · max ${model.ctx_train}` : "")} /></label>
               <input className="input" type="number" min={0} list="ctx-presets" value={p.ctx_size} onChange={(e) => set({ ctx_size: Number(e.target.value) || 0 })} />
               <datalist id="ctx-presets">{CTX_PRESETS.map((c) => <option key={c} value={c} />)}</datalist>
-              <span className="hint">{t("lp_ctx_hint")}{model.ctx_train ? ` · max ${model.ctx_train}` : ""}</span>
             </div>
+            <div className="field">
+              <label>{t("models_mmproj")}</label>
+              <select className="select" value={p.mmproj_path ?? ""} onChange={(e) => set({ mmproj_path: e.target.value || null })}>
+                <option value="">{t("none")}</option>
+                {mmprojs.map((m) => <option key={m.path} value={m.path}>{m.file_name}</option>)}
+              </select>
+            </div>
+            {p.mmproj_path && (
+              <div className="field">
+                <label>{t("lp_vision")} <InfoTip text={t(p.vision === "cpu" ? "lp_vision_cpu_hint" : p.vision === "gpu" ? "lp_vision_gpu_hint" : "lp_vision_auto_hint")} /></label>
+                <select className="select" value={p.vision === "defer" ? "auto" : p.vision} onChange={(e) => set({ vision: e.target.value })}>
+                  <option value="auto">{t("lp_vision_auto")}</option>
+                  <option value="gpu">{t("lp_vision_gpu")}</option>
+                  <option value="cpu">{t("lp_vision_cpu")}</option>
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div style={{ height: 14 }} />
+          <Fold title={t("lp_advanced")}>
+          <div className="form-grid">
             <NumField label={t("lp_batch")} value={p.batch_size} min={1} onChange={(n) => set({ batch_size: n })} />
             <NumField label={t("lp_ubatch")} value={p.ubatch_size} min={1} onChange={(n) => set({ ubatch_size: n })} />
             <NumField label={t("lp_threads")} hint={t("lp_threads_hint")} value={p.threads} min={-1} onChange={(n) => set({ threads: n })} />
@@ -195,28 +216,7 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
                 {KV_TYPES.map((k) => <option key={k}>{k}</option>)}
               </select>
             </div>
-            <div className="field">
-              <label>{t("models_mmproj")}</label>
-              <select className="select" value={p.mmproj_path ?? ""} onChange={(e) => set({ mmproj_path: e.target.value || null })}>
-                <option value="">{t("none")}</option>
-                {mmprojs.map((m) => <option key={m.path} value={m.path}>{m.file_name}</option>)}
-              </select>
-            </div>
-            {p.mmproj_path && (
-              <div className="field">
-                <label>{t("lp_vision")}</label>
-                <select className="select" value={p.vision === "defer" ? "auto" : p.vision} onChange={(e) => set({ vision: e.target.value })}>
-                  <option value="auto">{t("lp_vision_auto")}</option>
-                  <option value="gpu">{t("lp_vision_gpu")}</option>
-                  <option value="cpu">{t("lp_vision_cpu")}</option>
-                </select>
-                <div className="hint">{t(p.vision === "cpu" ? "lp_vision_cpu_hint" : p.vision === "gpu" ? "lp_vision_gpu_hint" : "lp_vision_auto_hint")}</div>
-              </div>
-            )}
-          </div>
 
-          <h2>{t("lp_advanced")}</h2>
-          <div className="form-grid">
             <label className="check"><input type="checkbox" checked={p.cpu_moe} onChange={(e) => set({ cpu_moe: e.target.checked })} />{t("lp_cpu_moe")}</label>
             <label className="check"><input type="checkbox" checked={p.mlock} onChange={(e) => set({ mlock: e.target.checked })} />{t("lp_mlock")}</label>
             <label className="check"><input type="checkbox" checked={p.no_mmap} onChange={(e) => set({ no_mmap: e.target.checked })} />{t("lp_no_mmap")}</label>
@@ -232,12 +232,12 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
             </div>
           </div>
           <div className="field" style={{ marginTop: 12 }}>
-            <label>{t("lp_extra")}</label>
+            <label>{t("lp_extra")} <InfoTip text={t("lp_extra_hint")} /></label>
             <input className="input mono" value={p.extra_args} onChange={(e) => set({ extra_args: e.target.value })} spellCheck={false} />
-            <span className="hint">{t("lp_extra_hint")}</span>
           </div>
+          </Fold>
 
-          <h2>{t("lp_network")}</h2>
+          <Fold title={t("lp_network")} open={lan}>
           <div className="form-grid">
             <div className="field">
               <label>{t("lp_host")}</label>
@@ -248,21 +248,23 @@ export default function LaunchPanel({ modelPath }: { modelPath: string }) {
             </div>
             <NumField label={t("lp_port")} hint={t("lp_port_hint")} value={p.port} min={0} onChange={(n) => set({ port: Math.max(0, Math.min(65535, n)) })} />
             <div className="field">
-              <label>{t("lp_api_key")}</label>
+              <label>{t("lp_api_key")} <InfoTip text={t("lp_api_key_hint")} /></label>
               <input className="input mono" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" />
-              <span className="hint">{t("lp_api_key_hint")}</span>
             </div>
           </div>
-          {lan && <div className="note warn" style={{ marginTop: 10 }}>{t("lp_lan_warn")}</div>}
+          </Fold>
+          {lan && <div className="note warn" style={{ marginBottom: 10 }}>{t("lp_lan_warn")}</div>}
 
-          <h2>{t("lp_command")}</h2>
-          {cmdError ? <div className="note err">{cmdError}</div> : (
+          {cmdError && <div className="note err">{cmdError}</div>}
+          <Fold title={t("lp_command")}>
+          {cmdError ? null : (
             <div style={{ position: "relative" }}>
               <div className="codeblock" style={{ paddingRight: 40 }}>{command}</div>
               <button className="btn ghost sm icon" style={{ position: "absolute", top: 6, right: 6 }} title={t("copy")}
                 onClick={() => { void api.clipboardWriteText(command); toast(t("copied")); }}><Copy size={14} /></button>
             </div>
           )}
+          </Fold>
         </div>
         {canExtra && budget && (
           <div className={"note" + (budget.ok ? "" : " warn")} style={{ margin: "0 16px 10px" }} title={t("pool_budget_note")}>

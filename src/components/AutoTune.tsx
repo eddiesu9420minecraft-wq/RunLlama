@@ -3,6 +3,7 @@ import { Play, Square, Wand2 } from "lucide-react";
 import { api, errText, type TuneResult, type TuneTrial } from "../lib/api";
 import { confirmDialog } from "../lib/overlay";
 import { fileSize, ms, num } from "../lib/format";
+import { InfoTip } from "./ui";
 import { useStore } from "../lib/store";
 
 /** Tries a few launch settings that keep the output the same and measures each for real. */
@@ -57,7 +58,7 @@ export default function AutoTune() {
   return (
     <div className="panel panel-pad" style={{ marginBottom: 16 }}>
       <div className="row" style={{ marginBottom: 10 }}>
-        <Wand2 size={16} /><b className="grow">AutoTune</b>
+        <Wand2 size={16} /><b>AutoTune</b><InfoTip text={t("at_intro") + String.fromCharCode(10) + t("at_note")} /><span className="grow" />
         <select className="select" style={{ maxWidth: 320 }} value={path} disabled={running} onChange={(e) => setPath(e.target.value)}>
           <option value="">{t("chat_select_model")}</option>
           {llms.map((m) => <option key={m.path} value={m.path}>{m.file_name.replace(/\.gguf$/i, "")}</option>)}
@@ -66,7 +67,6 @@ export default function AutoTune() {
           ? <button className="btn" onClick={() => void api.autotuneCancel()}><Square size={13} />{t("cancel")}</button>
           : <button className="btn primary" disabled={!path} onClick={() => void start()}><Play size={13} />{t("at_start")}</button>}
       </div>
-      <div className="faint small" style={{ marginBottom: 10 }}>{t("at_intro")}</div>
       {running && <div className="row muted small" style={{ marginBottom: 8 }}><span className="dot loading" />{t("at_running", { done: live?.done ?? 0, total: live?.total || "…" })}</div>}
       {trials.length > 0 && (
         <div className="table-wrap">
@@ -114,7 +114,6 @@ export default function AutoTune() {
           </table>
         </div>
       )}
-      {result && !running && <div className="faint small" style={{ marginTop: 8 }}>{t("at_note")}</div>}
     </div>
   );
 }

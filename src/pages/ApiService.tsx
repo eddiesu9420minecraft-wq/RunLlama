@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { api } from "../lib/api";
+import { InfoTip } from "../components/ui";
 import { useStore } from "../lib/store";
 
 export default function ApiService() {
@@ -21,8 +22,7 @@ export default function ApiService() {
   return (
     <div className="page">
       <div className="page-inner" style={{ maxWidth: 820 }}>
-        <div className="page-head"><h1>{t("api_title")}</h1></div>
-        <div className="muted" style={{ marginBottom: 16 }}>{t("api_intro")}</div>
+        <div className="page-head"><h1>{t("api_title")}</h1><InfoTip text={[t("api_intro"), t("api_lan_hint"), t("api_standalone_note")].join(String.fromCharCode(10))} /></div>
 
         {!server ? (
           <div className="panel panel-pad row">
@@ -43,21 +43,19 @@ export default function ApiService() {
                 <span className="faint small ellipsis">{server.model_name}</span>
               </div>
               <div className="list-row">
-                <span style={{ width: 110 }} className="muted">{t("api_key")}</span>
+                <span style={{ width: 110 }} className="muted">{t("api_key")} <InfoTip text={t("api_key_note")} /></span>
                 <span className="grow mono selectable ellipsis">{key ? (show ? key : "•".repeat(24)) : "—"}</span>
                 {key && <button className="btn ghost sm icon" title={show ? t("api_hide") : t("api_show")} onClick={() => setShow((v) => !v)}>{show ? <EyeOff size={13} /> : <Eye size={13} />}</button>}
                 {key && <button className="btn ghost sm icon" title={t("copy")} onClick={() => copy(key)}><Copy size={13} /></button>}
               </div>
             </div>
-            <div className="faint small" style={{ marginTop: 8 }}>{t("api_key_note")}</div>
 
-            <h2>{t("api_endpoints")}</h2>
+            <h2>{t("api_endpoints")} <InfoTip text={t("api_embeddings_note")} /></h2>
             <div className="panel list">
               {["GET  /v1/models", "POST /v1/chat/completions", "POST /v1/embeddings"].map((e) => (
                 <div className="list-row mono" key={e}>{e}</div>
               ))}
             </div>
-            <div className="faint small" style={{ marginTop: 8 }}>{t("api_embeddings_note")}</div>
 
             <h2>{t("api_example")}</h2>
             <div style={{ position: "relative" }}>
@@ -67,8 +65,6 @@ export default function ApiService() {
             </div>
           </>
         )}
-        <div className="note" style={{ marginTop: 18 }}>{t("api_lan_hint")}</div>
-        <div className="faint small" style={{ marginTop: 10 }}>{t("api_standalone_note")}</div>
       </div>
     </div>
   );

@@ -162,7 +162,7 @@ function Dialog({ req }: { req: DialogRequest }) {
  * readers keep it).
  */
 function Tooltip() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null);
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean; right?: boolean } | null>(null);
   const timer = useRef(0);
   useEffect(() => {
     const adopt = (el: Element | null): HTMLElement | null => {
@@ -183,6 +183,11 @@ function Tooltip() {
       timer.current = window.setTimeout(() => {
         if (!host.isConnected) return;
         const r = host.getBoundingClientRect();
+        // Icon-only navigation: the tip goes to the right of the item.
+        if (host.dataset.tipSide === "right") {
+          setTip({ text: host.dataset.tip!, x: r.right + 8, y: r.top + r.height / 2, below: false, right: true });
+          return;
+        }
         const below = r.bottom + 40 < window.innerHeight;
         setTip({ text: host.dataset.tip!, x: r.left + r.width / 2, y: below ? r.bottom + 6 : r.top - 6, below });
       }, 450);
@@ -225,10 +230,10 @@ function Tooltip() {
   useLayoutEffect(() => {
     if (!tip || !ref.current) return;
     const w = ref.current.offsetWidth;
-    setLeft(Math.max(4, Math.min(tip.x - w / 2, window.innerWidth - w - 4)));
+    setLeft(tip.right ? tip.x : Math.max(4, Math.min(tip.x - w / 2, window.innerWidth - w - 4)));
   }, [tip]);
   if (!tip) return null;
-  return <div ref={ref} className="rl-tooltip" role="tooltip" style={{ left, top: tip.y, transform: tip.below ? undefined : "translateY(-100%)" }}>{tip.text}</div>;
+  return <div ref={ref} className="rl-tooltip" role="tooltip" style={{ left, top: tip.y, transform: tip.right ? "translateY(-50%)" : tip.below ? undefined : "translateY(-100%)" }}>{tip.text}</div>;
 }
 
 // ---- browser behaviour guards ------------------------------------------------

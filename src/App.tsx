@@ -1,11 +1,12 @@
 import { lazy, Suspense } from "react";
 import {
-  Activity, Bot, Compass, Cpu, Download, Film, Gauge, HardDrive, Home as HomeIcon, Image as ImageIcon,
-  MessageSquare, Mic, Plug, Server, Settings as SettingsIcon, type LucideIcon,
+  Activity, Bot, Compass, Cpu, Download, Film, Gauge, HardDrive, Home as HomeIcon, Image as ImageIcon, Layers, MemoryStick,
+  MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, Plug, ScrollText, Server, Settings as SettingsIcon, Zap, type LucideIcon,
 } from "lucide-react";
+import { bytes, int, num } from "./lib/format";
 import { useStore, type Page } from "./lib/store";
 import type { TKey } from "./lib/i18n";
-import Home from "./pages/Home";
+import Home, { useSnapshot } from "./pages/Home";
 import Models from "./pages/Models";
 import Monitor from "./pages/Monitor";
 import Benchmark from "./pages/Benchmark";
@@ -52,48 +53,74 @@ const NAV: { group?: TKey; items: NavItem[] }[] = [
 ];
 
 function Sidebar() {
-  const { page, setPage, t, server, model } = useStore();
-  const elapsed = useElapsed(model.phase === "loading" ? model.load_started_ms : null);
+  const { page, setPage, t, navCollapsed, setNavCollapsed, showPlanned } = useStore();
+  const tipSide = navCollapsed ? "right" : undefined;
   return (
-    <nav className="sidebar">
+    <nav className={"sidebar" + (navCollapsed ? " collapsed" : "")}>
       <div className="brand">
         <div className="brand-mark"><Logo /></div>
-        <div>
-          <div className="brand-name">RunLlama</div>
-          <div className="brand-sub">by Pikara</div>
-        </div>
+        {!navCollapsed && <div className="brand-name">RunLlama</div>}
       </div>
       <div className="nav-scroll">
-        {NAV.map((g, gi) => (
-          <div className="nav-group" key={gi}>
-            {g.group && <div className="nav-group-label">{t(g.group)}</div>}
-            {g.items.map((it) => (
-              <button key={it.id} className={"nav-item" + (page === it.id ? " active" : "")} onClick={() => setPage(it.id)}>
-                <it.icon size={16} strokeWidth={1.9} />
-                <span>{t(it.label)}</span>
-                {it.planned && <span className="nav-tag">{t("planned")}</span>}
-              </button>
-            ))}
-          </div>
-        ))}
+        {NAV.map((g, gi) => {
+          const items = g.items.filter((it) => !it.planned || showPlanned);
+          if (!items.length) return null;
+          return (
+            <div className="nav-group" key={gi}>
+              {g.group && (navCollapsed ? gi > 0 && <div className="nav-sep" /> : <div className="nav-group-label">{t(g.group)}</div>)}
+              {items.map((it) => (
+                <button key={it.id} className={"nav-item" + (page === it.id ? " active" : "")} onClick={() => setPage(it.id)}
+                  title={navCollapsed ? t(it.label) : undefined} data-tip-side={tipSide} aria-label={t(it.label)}>
+                  <it.icon size={17} strokeWidth={1.8} />
+                  {!navCollapsed && <span>{t(it.label)}</span>}
+                  {!navCollapsed && it.planned && <span className="nav-tag">{t("planned")}</span>}
+                </button>
+              ))}
+            </div>
+          );
+        })}
       </div>
-      <div className="sidebar-foot">
-        <Cpu size={14} />
-        <div className="foot-text">
-          {model.phase === "loading" ? (
-            <><span className="dot loading" /><span className="ellipsis">{t("status_loading")} {model.model_name}</span><span className="mono faint">{elapsed}</span></>
-          ) : model.phase === "unloading" ? (
-            <><span className="dot loading" />{t("status_unloading")}</>
-          ) : model.phase === "failed" ? (
-            <><span className="dot err" /><span className="ellipsis">{t("status_failed")} · {model.model_name}</span></>
-          ) : server ? (
-            <><span className="dot ok" />{server.model_name}</>
-          ) : (
-            <><span className="dot" />{t("no_model_loaded")}</>
-          )}
-        </div>
-      </div>
+      <button className="nav-item nav-toggle" onClick={() => setNavCollapsed(!navCollapsed)}
+        title={t(navCollapsed ? "nav_expand" : "nav_collapse")} data-tip-side={tipSide}>
+        {navCollapsed ? <PanelLeftOpen size={17} strokeWidth={1.8} /> : <PanelLeftClose size={17} strokeWidth={1.8} />}
+      </button>
     </nav>
+  );
+}
+
+/** Model state and performance, in one place at the bottom of the window. */
+function StatusBar() {
+  const { t, server, model, setPage, reopenFailure, lastGen, setLogOpen } = useStore();
+  const elapsed = useElapsed(model.phase === "loading" ? model.load_started_ms : null);
+  const snap = useSnapshot(5000, !!server);
+  const proc = server ? snap?.process : null;
+  return (
+    <footer className="statusbar">
+      <button className="sb-item" onClick={() => (model.phase === "failed" ? reopenFailure() : setPage("models"))}>
+        {model.phase === "loading" ? (
+          <><span className="dot loading" /><span className="ellipsis">{model.model_name}</span><span className="mono faint">{elapsed}</span></>
+        ) : model.phase === "unloading" ? (
+          <><span className="dot loading" />{t("status_unloading")}</>
+        ) : model.phase === "failed" ? (
+          <><span className="dot err" /><span className="ellipsis">{t("status_failed")} · {model.model_name}</span></>
+        ) : server ? (
+          <><span className="dot ok" /><span className="ellipsis">{server.model_name}</span></>
+        ) : (
+          <><span className="dot" />{t("no_model_loaded")}</>
+        )}
+      </button>
+      <span className="grow" />
+      {server && lastGen?.tps != null && <span className="sb-item" title={t("sb_last_speed")}><Zap size={12} />{num(lastGen.tps, 1)} tok/s</span>}
+      {server?.n_ctx != null && (
+        <span className="sb-item" title={t("chat_context")}>
+          <Layers size={12} />{lastGen?.ctx != null ? `${int(lastGen.ctx)} / ` : ""}{int(server.n_ctx)}
+        </span>
+      )}
+      {server?.offloaded_layers && <span className="sb-item" title={t("bench_layers")}>GPU {server.offloaded_layers}</span>}
+      {proc && <span className="sb-item" title={`${t("mon_vram")} · llama-server`}><Cpu size={12} />{bytes(proc.gpu_dedicated, 1)}</span>}
+      {proc && <span className="sb-item" title={`${t("mon_proc_ram")} · llama-server`}><MemoryStick size={12} />{bytes(proc.rss, 1)}</span>}
+      <button className="sb-item icon" title={t("log_title")} onClick={() => setLogOpen(true)}><ScrollText size={13} /></button>
+    </footer>
   );
 }
 
@@ -120,7 +147,10 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar />
-      <main className="main"><PageView /></main>
+      <div className="main">
+        <main className="main-body"><PageView /></main>
+        <StatusBar />
+      </div>
       {launchFor && <LaunchPanel modelPath={launchFor} />}
       {load.failure && <LoadFailure />}
       {logOpen && <LogDrawer />}

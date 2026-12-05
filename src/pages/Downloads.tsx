@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, KeyRound, Pause, Play, Trash2, X } from "lucide-react";
+import { Check, Download, FolderOpen, KeyRound, Pause, Play, Trash2, X } from "lucide-react";
 import { api, errText, type DlTask, type HubSettings } from "../lib/api";
 import { confirmDialog, promptDialog } from "../lib/overlay";
 import { bytes } from "../lib/format";
 import type { TKey } from "../lib/i18n";
 import { useStore } from "../lib/store";
+import { Fold, InfoTip } from "../components/ui";
 import { hubError } from "./Explore";
 
 const LIMITS = [0, 1, 2, 5, 10, 20, 50]; // MB/s, 0 = unlimited
@@ -94,7 +95,7 @@ export default function Downloads() {
           <div className="row" style={{ gap: 6 }}>
             <span className="ellipsis selectable" style={{ fontWeight: 560 }} title={x.dest}>{name}</span>
             <span className={"badge" + (x.state === "done" ? " ok" : x.state === "failed" ? " err" : x.state === "running" ? " accent" : "")}>{t(("dl_state_" + x.state) as TKey)}</span>
-            {x.state === "done" && (x.verified ? <span className="badge ok" title={x.sha256 ?? ""}>SHA256 ✓</span> : <span className="badge faint">{t("dl_unverified")}</span>)}
+            {x.state === "done" && (x.verified ? <span className="badge ok" title={x.sha256 ?? ""}><Check size={11} style={{ marginRight: 3 }} />SHA256</span> : <span className="badge faint">{t("dl_unverified")}</span>)}
           </div>
           <div className="faint small ellipsis">{x.repo}</div>
           {x.state !== "done" && x.state !== "cancelled" && (
@@ -133,7 +134,7 @@ export default function Downloads() {
 
         <div className="panel" style={{ marginBottom: 16 }}>
           {tasks.length === 0 ? (
-            <div className="empty" style={{ height: 160 }}><div><h3>{t("dl_empty_title")}</h3><div>{t("dl_empty_hint")}</div></div></div>
+            <div className="empty" style={{ height: 160 }}><div><div className="empty-icon"><Download size={22} /></div><h3>{t("dl_empty_title")}</h3></div></div>
           ) : (
             <div className="list">{active.map(row)}{finished.map(row)}</div>
           )}
@@ -141,14 +142,14 @@ export default function Downloads() {
 
         {settings && (
           <div className="panel panel-pad">
-            <h3 style={{ marginTop: 0 }}>{t("dl_settings")}</h3>
+            <Fold title={t("dl_settings")}>
             <div className="field" style={{ marginBottom: 12 }}>
               <label>{t("dl_folder")}</label>
               <div className="row">
                 <span className="mono ellipsis selectable grow" title={settings.download_dir}>{settings.download_dir}</span>
                 <button className="btn sm" onClick={() => void pickDir()}><FolderOpen size={12} />{t("dl_change")}</button>
               </div>
-              <span className="hint">{settings.free_bytes != null ? t("dl_free", { free: bytes(settings.free_bytes, 1) }) : t("dl_free_unknown")} · {t("dl_folder_hint")}</span>
+              <span className="hint">{settings.free_bytes != null ? t("dl_free", { free: bytes(settings.free_bytes, 1) }) : t("dl_free_unknown")} <InfoTip text={t("dl_folder_hint")} /></span>
             </div>
             <div className="row" style={{ gap: 16, flexWrap: "wrap", marginBottom: 12 }}>
               <div className="field" style={{ width: 180 }}>
@@ -165,14 +166,14 @@ export default function Downloads() {
               </div>
             </div>
             <div className="field">
-              <label>{t("dl_token")}</label>
+              <label>{t("dl_token")} <InfoTip text={t("dl_token_hint")} /></label>
               <div className="row">
                 <span className="muted small grow">{settings.has_token ? t("dl_token_set") : t("dl_token_none")}</span>
                 <button className="btn sm" onClick={() => void setToken()}><KeyRound size={12} />{t(settings.has_token ? "dl_token_replace" : "dl_token_add")}</button>
                 {settings.has_token && <button className="btn sm ghost danger" onClick={() => void clearToken()}>{t("dl_token_clear")}</button>}
               </div>
-              <span className="hint">{t("dl_token_hint")}</span>
             </div>
+            </Fold>
           </div>
         )}
       </div>

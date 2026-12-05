@@ -3,16 +3,17 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   ArrowUp, ChevronRight, Copy, Download, Eye, FileDown, FileQuestion, FileText, MousePointerSquareDashed, Paperclip, Pencil,
-  Plus, RefreshCw, Replace, ScrollText, SlidersHorizontal, Square, Trash2, X,
+  MessageSquare, PanelRight, Plus, RefreshCw, Replace, SlidersHorizontal, Square, Trash2, X,
 } from "lucide-react";
 import { attachmentData, copyImage, fileNote, saveAttachment } from "../lib/attachments";
 import { confirmDialog, openMenu, openPreview, promptDialog, type MenuEntry } from "../lib/overlay";
 import { api, errText, type AttachResult, type Attachment, type ChatStats, type Conversation, type DocContext, type Message, type Sampling } from "../lib/api";
-import { dirName, int, ms, num, pct } from "../lib/format";
+import { dirName, int, ms, num } from "../lib/format";
 import LoadStatus from "../components/LoadStatus";
 import { useStore } from "../lib/store";
 import Markdown from "../components/Markdown";
 import { splitThink } from "../lib/think";
+import { InfoTip } from "../components/ui";
 
 const ATTACH_EXT = [
   "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "pdf", "docx",
@@ -77,21 +78,25 @@ async function toApiMessages(systemPrompt: string, msgs: Message[], nCtx: number
 
 function StatsLine({ s }: { s: ChatStats & { model?: string } }) {
   const { t } = useStore();
+  const nl = String.fromCharCode(10);
+  // Everything else goes into the tooltip; the line itself stays short.
+  const details = [
+    s.model,
+    s.server_timings ? `${t("chat_stat_gen")} ${num(s.gen_tps, 1)} tok/s · ${int(s.gen_tokens)} ${t("chat_stat_tokens")}` : null,
+    s.server_timings ? `${t("chat_stat_prompt")} ${num(s.prompt_tps, 0)} tok/s · ${int(s.prompt_tokens)} ${t("chat_stat_tokens")}` : null,
+    `${t("chat_stat_ttft")} ${ms(s.ttft_ms)}`,
+    `${ms(s.total_ms)}`,
+    s.doc_mode ? t(s.doc_mode === "retrieved" ? "chat_doc_retrieved" : "chat_doc_head", { n: s.doc_sources?.length ?? 0, used: int(s.doc_tokens?.[0] ?? 0), total: int(s.doc_tokens?.[1] ?? 0) }) : null,
+    ...(s.doc_sources ?? []),
+  ].filter(Boolean).join(nl);
   return (
     <div className="msg-stats">
-      {s.model && <span>{s.model}</span>}
       {/* A stopped request ends before llama-server sends its timings; show nothing rather than a guess. */}
-      {s.server_timings && <span>{t("chat_stat_gen")} {num(s.gen_tps, 1)} tok/s · {int(s.gen_tokens)} {t("chat_stat_tokens")}</span>}
-      {s.server_timings && <span>{t("chat_stat_prompt")} {num(s.prompt_tps, 0)} tok/s · {int(s.prompt_tokens)} {t("chat_stat_tokens")}</span>}
-      <span>{t("chat_stat_ttft")} {ms(s.ttft_ms)}</span>
-      <span>{ms(s.total_ms)}</span>
+      {s.server_timings && <span>{num(s.gen_tps, 1)} tok/s</span>}
       {s.finish_reason === "cancelled" && <span>{t("chat_stopped")}</span>}
       {s.finish_reason === "length" && <span style={{ color: "var(--warn)" }}>{t("chat_truncated")}</span>}
-      {s.doc_mode && (
-        <span title={(s.doc_sources ?? []).join(String.fromCharCode(10))}>
-          {t(s.doc_mode === "retrieved" ? "chat_doc_retrieved" : "chat_doc_head", { n: s.doc_sources?.length ?? 0, used: int(s.doc_tokens?.[0] ?? 0), total: int(s.doc_tokens?.[1] ?? 0) })}
-        </span>
-      )}
+      {s.doc_mode && <span><FileText size={11} /> {s.doc_sources?.length ?? 0}</span>}
+      <InfoTip text={details} />
     </div>
   );
 }
@@ -131,7 +136,7 @@ function SamplingField(p: { label: string; value: number; step: number; onChange
 }
 
 export default function Chat() {
-  const { t, models, model, server: mainServer, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLogOpen, setLaunchFor, pool } = useStore();
+  const { t, models, model, server: mainServer, loadModel, loadModelByPath, reopenFailure, sampling, setSampling, toast, setLaunchFor, pool, setLastGen } = useStore();
   /** Model path of an extra model (loaded next to the main one) this chat talks to; null = the main model. */
   const [target, setTarget] = useState<string | null>(null);
   /** Model path whose projector was added on demand in this session (it was left out to keep speed). */
@@ -150,7 +155,6 @@ export default function Chat() {
   const [live, setLive] = useState<{ content: string; reasoning: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  const [ctxTokens, setCtxTokens] = useState<number | null>(null);
 
   const liveRef = useRef({ content: "", reasoning: "" });
   const raf = useRef(0);
@@ -175,17 +179,18 @@ export default function Chat() {
   const openConv = useCallback(async (id: string | null) => {
     setConvId(id);
     setEditing(null);
-    setCtxTokens(null);
     if (!id) {
       setMessages([]);
       setSystemPrompt("");
+      setLastGen(null);
       return;
     }
     const msgs = await api.convMessages(id);
     setMessages(msgs);
     const last = [...msgs].reverse().find((m) => m.stats?.context_tokens != null);
-    setCtxTokens(last?.stats?.context_tokens ?? null);
-  }, []);
+    const lastA = [...msgs].reverse().find((m) => m.role === "assistant" && m.stats);
+    setLastGen(lastA?.stats ? { tps: lastA.stats.server_timings ? lastA.stats.gen_tps : null, tokens: lastA.stats.gen_tokens, ctx: last?.stats?.context_tokens ?? null } : null);
+  }, [setLastGen]);
 
   useEffect(() => {
     if (conv) setSystemPrompt(conv.system_prompt);
@@ -229,7 +234,8 @@ export default function Chat() {
         const stats = { ...reply.stats, model: server?.model_name, ...docStats };
         const saved = await api.msgAdd(cid, "assistant", reply.content, reply.reasoning, [], stats);
         setMessages((m) => [...m, saved]);
-        if (reply.stats.context_tokens != null) setCtxTokens(reply.stats.context_tokens);
+
+        setLastGen({ tps: reply.stats.server_timings ? reply.stats.gen_tps : null, tokens: reply.stats.gen_tokens, ctx: reply.stats.context_tokens ?? null });
       }
     } catch (e) {
       toast(errText(e), "error");
@@ -240,7 +246,7 @@ export default function Chat() {
       setBusy(false);
       void refreshConvs();
     }
-  }, [refreshConvs, server?.model_name, server?.n_ctx, target, toast, t]);
+  }, [refreshConvs, server?.model_name, server?.n_ctx, target, toast, t, setLastGen]);
 
   const send = async () => {
     const text = input.trim();
@@ -518,17 +524,10 @@ export default function Chat() {
           </select>
           {target && extraState?.phase === "loading" ? <span className="row muted small"><span className="dot loading" />{t("pool_tag_loading")}</span>
             : switching ? <LoadStatus compact />
-            : server ? <span className="row muted small"><span className="dot ok" />{t("ready")} · {ms(server.load_ms)} · GPU {server.offloaded_layers ?? "—"}</span>
             : target && extraState?.phase === "failed" ? <span className="row small" style={{ color: "var(--err)" }} title={extraState.failure?.message}><span className="dot err" />{t("status_failed")}</span>
             : !target && model.phase === "failed" ? <button className="btn ghost sm" onClick={reopenFailure}><span className="dot err" />{t("status_failed")} · {t("load_view_error")}</button>
             : null}
           <div className="grow" />
-          {server?.n_ctx != null && (
-            <div className="ctx-meter" title={t("chat_context")}>
-              <div className="meter"><i style={{ width: `${pct(ctxTokens, server.n_ctx)}%` }} /></div>
-              <span>{int(ctxTokens ?? 0)} / {int(server.n_ctx)}</span>
-            </div>
-          )}
           {!target && server && visionAdded === server.model_path && server.multimodal && (
             <button className="btn ghost sm" title={t("chat_vision_unload_hint")} disabled={busy} onClick={() => {
               setVisionAdded(null);
@@ -537,8 +536,7 @@ export default function Chat() {
             }}>{t("chat_vision_unload")}</button>
           )}
           {selectedPath && <button className="btn ghost icon" title={t("models_settings")} onClick={() => setLaunchFor(selectedPath)}><SlidersHorizontal size={15} /></button>}
-          <button className="btn ghost icon" title={t("log_title")} onClick={() => setLogOpen(true)}><ScrollText size={15} /></button>
-          <button className={"btn icon " + (showSettings ? "" : "ghost")} title={t("chat_settings")} onClick={() => setShowSettings((v) => !v)}><FileText size={15} /></button>
+          <button className={"btn icon " + (showSettings ? "" : "ghost")} title={t("chat_settings")} onClick={() => setShowSettings((v) => !v)}><PanelRight size={15} /></button>
         </div>
 
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
@@ -546,7 +544,7 @@ export default function Chat() {
             <div className="messages" ref={scroller}
               onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
               {messages.length === 0 && !live ? (
-                <div className="empty"><div><h3>{t("chat_empty_title")}</h3><div>{t("chat_empty_hint")}</div></div></div>
+                <div className="empty"><div><div className="empty-icon"><MessageSquare size={22} /></div><h3>{t("chat_empty_title")}</h3></div></div>
               ) : (
                 <div className="msg-col">
                   {messages.map((m) => {
