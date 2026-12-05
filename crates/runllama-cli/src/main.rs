@@ -41,6 +41,12 @@ struct LaunchOpts {
     /// Flash attention: auto, on, off
     #[arg(long, default_value = "auto")]
     flash_attn: String,
+    /// Micro-batch size (prompt processing; also sets the compute buffer size)
+    #[arg(long, default_value_t = 512)]
+    ubatch: u32,
+    /// Free VRAM in MiB that --ngl auto keeps (llama.cpp default: 1024)
+    #[arg(long)]
+    vram_margin: Option<u32>,
     /// Extra llama-server arguments (quoted string)
     #[arg(long, default_value = "")]
     extra: String,
@@ -105,6 +111,23 @@ enum Cmd {
         /// Write the raw llama.cpp log
         #[arg(long)]
         log: Option<String>,
+    },
+    /// Measure launch settings that keep the model and its quality unchanged
+    /// (threads, VRAM margin, flash attention, micro-batch) and report the
+    /// fastest. Results are saved to ssd://benchmarks/.
+    Autotune {
+        model: String,
+        #[command(flatten)]
+        launch: LaunchOpts,
+        /// Generation runs per setting (averaged)
+        #[arg(long, default_value_t = 3)]
+        runs: u32,
+        /// Tokens per generation run
+        #[arg(long, default_value_t = 400)]
+        max_tokens: i32,
+        /// At most this many settings (the current one included)
+        #[arg(long, default_value_t = 6)]
+        trials: u32,
     },
     /// Image generation (not implemented in this version)
     Image,
@@ -190,6 +213,9 @@ fn params_for(model: &runllama_core::db::ModelRow, o: &LaunchOpts, defer_vision:
         cache_type_k: o.kv.clone(),
         cache_type_v: o.kv.clone(),
         flash_attn: o.flash_attn.clone(),
+        ubatch_size: o.ubatch.max(1),
+        batch_size: 2048.max(o.ubatch),
+        fit_target_mib: o.vram_margin,
         extra_args: o.extra.clone(),
         ..Default::default()
     };
@@ -588,6 +614,7 @@ async fn main() {
         Cmd::Benchmark { model, launch, runs, max_tokens, json, csv, log } => {
             cmd_benchmark(&db, model, launch, runs, max_tokens, json, csv, log).await
         }
+        Cmd::Autotune { model, launch, runs, max_tokens, trials } => cmd_autotune(&db, model, launch, runs, max_tokens, trials).await,
         Cmd::Image => not_implemented("image", "v0.3.0-alpha"),
         Cmd::Video => not_implemented("video", "v0.3.0-alpha"),
         Cmd::Engine { model, prompt, n, threads, json, score_prompt, score_forced, tokenize } => {
@@ -611,6 +638,38 @@ async fn main() {
         eprintln!("Error: {e}");
         std::process::exit(1);
     }
+}
+
+async fn cmd_autotune(db: &Db, model: String, o: LaunchOpts, runs: u32, max_tokens: i32, trials: u32) -> AnyResult<()> {
+    use runllama_core::autotune::{self, TuneConfig};
+    ensure_models(db)?;
+    let m = runtime::resolve_model(db, &model)?;
+    let exe = runtime::server_exe(db)?;
+    let mut p = params_for(&m, &o, true, Some(&exe));
+    p.port = 0;
+    p.host = "127.0.0.1".into();
+    let cfg = TuneConfig { gen_runs: runs.clamp(1, 5), gen_tokens: max_tokens.clamp(16, 1024), max_trials: trials.clamp(1, 8), ..Default::default() };
+    let mgr = ServerManager::new();
+    let cancel = Arc::new(Notify::new());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    eprintln!("AutoTune: up to {} settings, {} x {} tokens each ...", cfg.max_trials, cfg.gen_runs, cfg.gen_tokens);
+    let res = autotune::run(&mgr, &exe, p, cfg, autotune::physical_cores(), cancel, stop, |i, n, t| {
+        let ch = if t.changes.is_empty() { "current settings".to_string() } else { t.changes.join(", ") };
+        match &t.error {
+            Some(e) => eprintln!("  [{i}/{n}] {:<24} failed: {e}", t.label),
+            None => eprintln!("  [{i}/{n}] {:<24} gen {} | prompt {} | GPU {}   ({ch})", t.label, opt_f(t.tg_tps, "tok/s"), opt_f(t.pp_tps, "tok/s"), t.offloaded_layers.clone().unwrap_or_else(|| "n/a".into())),
+        }
+    })
+    .await;
+    match res.best.and_then(|i| res.trials.get(i)) {
+        Some(b) if b.label == "current" => println!("Fastest: the current settings ({}).", opt_f(b.tg_tps, "tok/s")),
+        Some(b) => println!("Fastest: {} ({}) -> {}", b.label, opt_f(b.tg_tps, "tok/s"), b.changes.join(", ")),
+        None => println!("No setting finished."),
+    }
+    if let Some(s) = &res.saved_to {
+        println!("Saved to {s}");
+    }
+    Ok(())
 }
 
 fn cmd_engine(db: &Db, model: String, prompt: String, n: usize, threads: usize, json: bool, score: Option<(String, String)>) -> AnyResult<()> {
