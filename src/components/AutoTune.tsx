@@ -27,7 +27,7 @@ export default function AutoTune() {
     setLive({ done: 0, total: 0, trials: [] });
     try {
       const params = await api.profileGet(path);
-      const r = await api.autotuneRun(params, { prompt_tokens: 1024, gen_tokens: 128, gen_runs: 2, max_trials: 6 }, (p) =>
+      const r = await api.autotuneRun(params, { prompt_tokens: 1024, gen_tokens: 400, gen_runs: 3, max_trials: 6 }, (p) =>
         setLive((l) => ({ done: p.done, total: p.total, trials: [...(l?.trials ?? []), p.trial] })));
       setResult(r);
     } catch (e) {

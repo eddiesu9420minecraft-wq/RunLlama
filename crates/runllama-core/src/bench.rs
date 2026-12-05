@@ -287,7 +287,7 @@ pub async fn run(
         return Err(e);
     }
 
-    Ok(BenchResult {
+    let r = BenchResult {
         runllama_version: crate::VERSION.to_string(),
         started_at,
         model_path: server.model_path.clone(),
@@ -302,7 +302,10 @@ pub async fn run(
         hardware,
         cpu_name,
         ram_total,
-    })
+    };
+    // Every measured run is also kept as a file in ssd://benchmarks/.
+    let _ = crate::autotune::save_to_storage("benchmark", &r);
+    Ok(r)
 }
 
 fn csv_cell(v: impl ToString) -> String {

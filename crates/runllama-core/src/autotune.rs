@@ -31,7 +31,9 @@ pub struct TuneConfig {
 
 impl Default for TuneConfig {
     fn default() -> Self {
-        Self { prompt_tokens: 1024, gen_tokens: 128, gen_runs: 2, max_trials: 6 }
+        // 400 tokens x 3 runs: shorter runs vary by several percent between
+        // runs on a laptop, which is as large as the differences measured.
+        Self { prompt_tokens: 1024, gen_tokens: 400, gen_runs: 3, max_trials: 6 }
     }
 }
 
@@ -63,16 +65,46 @@ pub struct TuneResult {
     /// Index of the trial with the highest generation speed, if any succeeded.
     pub best: Option<usize>,
     pub cancelled: bool,
+    /// `ssd://benchmarks/...` file the result was written to.
+    pub saved_to: Option<String>,
 }
 
-/// Launch settings to try. The first is always the current one.
-pub fn candidates(base: &LaunchParams, physical_cores: usize, max: usize) -> Vec<(String, Vec<String>, LaunchParams)> {
+/// Launch settings to try. The first is always the current one. Ordered by
+/// how much they changed generation speed in our measurements (see
+/// docs/PERF_PROJECT40.md), so a small `max` still covers the useful ones.
+///
+/// `logical` is the number of logical CPUs (0 = unknown).
+pub fn candidates(base: &LaunchParams, physical_cores: usize, logical: usize, max: usize) -> Vec<(String, Vec<String>, LaunchParams)> {
     let mut out: Vec<(String, Vec<String>, LaunchParams)> = vec![("current".into(), vec![], base.clone())];
     let mut push = |label: &str, change: Vec<String>, p: LaunchParams| {
         if !out.iter().any(|(_, _, q)| *q == p) {
             out.push((label.into(), change, p));
         }
     };
+    // Threads. With MoE experts in system RAM the CPU does most of the work
+    // per token; physical cores + 2 (one SMT sibling each for two cores)
+    // measured fastest on a 6-core Zen 4 laptop, all logical CPUs slowest.
+    if physical_cores > 0 {
+        let mut ts = vec![physical_cores, physical_cores + 2];
+        ts.retain(|&t| logical == 0 || t <= logical);
+        for t in ts {
+            if base.threads != t as i32 {
+                push(&format!("threads-{t}"), vec![format!("threads={t}")], LaunchParams { threads: t as i32, ..base.clone() });
+            }
+        }
+    }
+    // More of the model on the GPU: when llama.cpp fits layers itself, keep a
+    // smaller free-VRAM margin and a smaller micro-batch (smaller compute
+    // buffer), which leaves room for one or two more layers of weights.
+    // Prompt processing of long prompts can get slower; both are measured.
+    if base.gpu_layers == "auto" && base.fit_target_mib.unwrap_or(1024) > 512 {
+        let ub = base.ubatch_size.min(256);
+        let mut ch = vec!["vram_margin=512 MiB".to_string()];
+        if ub != base.ubatch_size {
+            ch.push(format!("ubatch={ub}"));
+        }
+        push("more-on-gpu", ch, LaunchParams { fit_target_mib: Some(512), ubatch_size: ub, ..base.clone() });
+    }
     // Flash attention: both explicit settings (auto picks one of them).
     for fa in ["on", "off"] {
         if base.flash_attn != fa {
@@ -80,7 +112,7 @@ pub fn candidates(base: &LaunchParams, physical_cores: usize, max: usize) -> Vec
         }
     }
     // Micro-batch size: affects prompt speed and compute buffer size.
-    for ub in [512u32, 1024, 2048] {
+    for ub in [1024u32, 2048] {
         if base.ubatch_size != ub {
             let b = base.batch_size.max(ub);
             let mut ch = vec![format!("ubatch={ub}")];
@@ -90,12 +122,48 @@ pub fn candidates(base: &LaunchParams, physical_cores: usize, max: usize) -> Vec
             push(&format!("ubatch-{ub}"), ch, LaunchParams { ubatch_size: ub, batch_size: b, ..base.clone() });
         }
     }
-    // Threads: physical cores often beat all logical threads for generation.
-    if physical_cores > 0 && base.threads != physical_cores as i32 {
-        push(&format!("threads-{physical_cores}"), vec![format!("threads={physical_cores}")], LaunchParams { threads: physical_cores as i32, ..base.clone() });
-    }
     out.truncate(max.max(1));
     out
+}
+
+/// After the single-change trials: the two fastest changes that each beat the
+/// current settings by more than run-to-run noise (2%), applied together, if
+/// they touch different settings. `None` when there is nothing to combine.
+pub fn combination(base: &LaunchParams, trials: &[TuneTrial]) -> Option<(String, Vec<String>, LaunchParams)> {
+    let cur = trials.first().filter(|t| t.error.is_none())?.tg_tps?;
+    let mut good: Vec<&TuneTrial> = trials.iter().skip(1).filter(|t| t.error.is_none() && t.tg_tps.is_some_and(|v| v > cur * 1.02)).collect();
+    good.sort_by(|a, b| b.tg_tps.unwrap_or(0.0).total_cmp(&a.tg_tps.unwrap_or(0.0)));
+    let (a, b) = (good.first()?, good.get(1)?);
+    let mut p = base.clone();
+    for t in [a, b] {
+        let q = &t.params;
+        if q.threads != base.threads { p.threads = q.threads; }
+        if q.fit_target_mib != base.fit_target_mib { p.fit_target_mib = q.fit_target_mib; }
+        if q.flash_attn != base.flash_attn { p.flash_attn = q.flash_attn.clone(); }
+        if q.ubatch_size != base.ubatch_size || q.batch_size != base.batch_size {
+            if p.ubatch_size != base.ubatch_size { return None; } // both change the micro-batch
+            p.ubatch_size = q.ubatch_size;
+            p.batch_size = q.batch_size;
+        }
+    }
+    let changes: Vec<String> = a.changes.iter().chain(b.changes.iter()).cloned().collect();
+    let p = LaunchParams { api_key: base.api_key.clone(), port: base.port, host: base.host.clone(), ..p };
+    (changes.len() > 1).then(|| (format!("{}+{}", a.label, b.label), changes, p))
+}
+
+/// Writes a result to `ssd://benchmarks/<kind>-<time>.json` and returns the path.
+pub fn save_to_storage(kind: &str, value: &impl Serialize) -> Option<std::path::PathBuf> {
+    let dir = crate::paths::data_dir().join("benchmarks");
+    std::fs::create_dir_all(&dir).ok()?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut path = dir.join(format!("{kind}-{stamp}.json"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{kind}-{stamp}-{n}.json"));
+    }
+    std::fs::write(&path, serde_json::to_vec_pretty(value).ok()?).ok()?;
+    Some(path)
 }
 
 /// Bytes read so far on the drive holding `path` (Windows: per volume).
@@ -231,7 +299,8 @@ pub async fn run(
     mut progress: impl FnMut(usize, usize, &TuneTrial),
 ) -> TuneResult {
     let mut res = TuneResult { model_path: base.model_path.clone(), started_at: crate::db::now(), config: cfg.clone(), ..Default::default() };
-    let list = candidates(&base, physical_cores, cfg.max_trials as usize);
+    let logical = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    let list = candidates(&base, physical_cores, logical, cfg.max_trials as usize);
     let total = list.len();
     let started = Instant::now();
     for (i, (label, changes, p)) in list.into_iter().enumerate() {
@@ -243,9 +312,17 @@ pub async fn run(
         progress(i + 1, total, &t);
         res.trials.push(t);
     }
+    if !res.cancelled && !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some((label, changes, p)) = combination(&base, &res.trials) {
+            let t = run_trial(mgr, server_exe, label, changes, p, &cfg, cancel.clone()).await;
+            progress(total + 1, total + 1, &t);
+            res.trials.push(t);
+        }
+    }
     mgr.stop();
     let _ = started.elapsed();
     res.best = pick_best(&res.trials);
+    res.saved_to = save_to_storage("autotune", &res).and_then(|p| crate::storage::to_uri(&crate::paths::data_dir(), &p));
     res
 }
 
@@ -255,16 +332,23 @@ mod tests {
 
     #[test]
     fn candidates_never_touch_quality_settings() {
-        let base = LaunchParams { model_path: "m.gguf".into(), flash_attn: "auto".into(), ubatch_size: 512, batch_size: 2048, threads: -1, ctx_size: 8192, cache_type_k: "f16".into(), cache_type_v: "f16".into(), ..Default::default() };
-        let c = candidates(&base, 8, 10);
+        let base = LaunchParams { model_path: "m.gguf".into(), gpu_layers: "all".into(), flash_attn: "auto".into(), ubatch_size: 512, batch_size: 2048, threads: -1, ctx_size: 8192, cache_type_k: "f16".into(), cache_type_v: "f16".into(), ..Default::default() };
+        let c = candidates(&base, 6, 12, 10);
         assert_eq!(c[0].0, "current");
         let labels: Vec<&str> = c.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(labels, vec!["current", "fa-on", "fa-off", "ubatch-1024", "ubatch-2048", "threads-8"]);
+        assert_eq!(labels, vec!["current", "threads-6", "threads-8", "fa-on", "fa-off", "ubatch-1024", "ubatch-2048"]);
+        // llama.cpp fits the layers: the VRAM margin candidate is offered.
+        let auto = LaunchParams { gpu_layers: "auto".into(), ..base.clone() };
+        let c = candidates(&auto, 6, 12, 10);
+        let m = c.iter().find(|x| x.0 == "more-on-gpu").unwrap();
+        assert_eq!((m.2.fit_target_mib, m.2.ubatch_size, m.2.ctx_size), (Some(512), 256, 8192));
+        // Never more threads than logical CPUs.
+        assert!(candidates(&base, 4, 4, 10).iter().all(|x| x.0 != "threads-6"));
         for (_, _, p) in &c {
             assert_eq!((p.ctx_size, p.cache_type_k.as_str(), p.cache_type_v.as_str(), p.model_path.as_str()), (8192, "f16", "f16", "m.gguf"));
             assert!(p.batch_size >= p.ubatch_size);
         }
-        assert_eq!(candidates(&base, 8, 3).len(), 3);
+        assert_eq!(candidates(&base, 8, 16, 3).len(), 3);
     }
 
     #[test]
@@ -274,6 +358,24 @@ mod tests {
         // Within 1%: the faster prompt wins.
         assert_eq!(pick_best(&[t(25.0, 400.0, false), t(24.9, 800.0, false)]), Some(1));
         assert_eq!(pick_best(&[t(25.0, 400.0, true)]), None);
+    }
+
+    #[test]
+    fn combines_the_two_best_different_changes() {
+        let base = LaunchParams { model_path: "m.gguf".into(), gpu_layers: "auto".into(), ubatch_size: 512, batch_size: 2048, threads: -1, ..Default::default() };
+        let c = candidates(&base, 6, 12, 10);
+        let trial = |label: &str, tg: f64| {
+            let (l, ch, p) = c.iter().find(|x| x.0 == label).unwrap().clone();
+            TuneTrial { label: l, changes: ch, params: p, tg_tps: Some(tg), ..Default::default() }
+        };
+        let trials = vec![trial("current", 26.0), trial("threads-6", 26.1), trial("threads-8", 28.5), trial("more-on-gpu", 27.5), trial("fa-on", 26.2)];
+        let (label, changes, p) = combination(&base, &trials).unwrap();
+        assert_eq!(label, "threads-8+more-on-gpu");
+        assert_eq!((p.threads, p.fit_target_mib, p.ubatch_size), (8, Some(512), 256));
+        assert_eq!(changes, vec!["threads=8", "vram_margin=512 MiB", "ubatch=256"]);
+        // Only one change beats noise: nothing to combine.
+        let trials = vec![trial("current", 26.0), trial("threads-8", 28.5), trial("more-on-gpu", 26.3)];
+        assert!(combination(&base, &trials).is_none());
     }
 
     #[test]

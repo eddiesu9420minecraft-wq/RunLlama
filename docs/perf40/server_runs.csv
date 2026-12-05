@@ -1,0 +1,109 @@
+label,run,gen_tok_s,gen_tokens,system_cpu_before_%,other_cpu_avg_%,other_cpu_max_%,output_sha256_12,draft_tokens,draft_accepted,llama_server_args
+base,1,26.19,400,14.5,,,4f709681678d,,,-m --host 127.0.0.1 --port 50129 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+base,2,26.18,400,10.5,,,4f709681678d,,,-m --host 127.0.0.1 --port 50129 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+base,3,25.95,400,12.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 50129 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+lmnone,1,26.61,400,12.8,,,4f709681678d,,,-m --host 127.0.0.1 --port 58922 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --load-mode none
+lmnone,2,26.25,400,7.9,,,4f709681678d,,,-m --host 127.0.0.1 --port 58922 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --load-mode none
+lmnone,3,26.82,400,10.5,,,4f709681678d,,,-m --host 127.0.0.1 --port 58922 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --load-mode none
+t4,1,23.79,400,10.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 56983 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 4
+t4,2,24.36,400,10.2,,,4f709681678d,,,-m --host 127.0.0.1 --port 56983 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 4
+t4,3,24.18,400,10.0,,,4f709681678d,,,-m --host 127.0.0.1 --port 56983 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 4
+t5,1,25.48,400,13.6,,,4f709681678d,,,-m --host 127.0.0.1 --port 55018 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 5
+t5,2,24.6,400,13.2,,,4f709681678d,,,-m --host 127.0.0.1 --port 55018 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 5
+t5,3,23.96,400,18.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 55018 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 5
+t8,1,28.81,400,15.4,,,4f709681678d,,,-m --host 127.0.0.1 --port 55072 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t8,2,27.41,400,9.8,,,4f709681678d,,,-m --host 127.0.0.1 --port 55072 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t8,3,27.98,400,9.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 55072 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t12,1,25.82,400,11.0,,,4f709681678d,,,-m --host 127.0.0.1 --port 55108 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 12
+t12,2,25.96,400,13.9,,,4f709681678d,,,-m --host 127.0.0.1 --port 55108 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 12
+t12,3,23.31,400,15.7,,,4f709681678d,,,-m --host 127.0.0.1 --port 55108 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 12
+poll100,1,26.94,400,5.4,,,4f709681678d,,,-m --host 127.0.0.1 --port 54989 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --poll 100
+poll100,2,25.61,400,18.2,,,4f709681678d,,,-m --host 127.0.0.1 --port 54989 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --poll 100
+poll100,3,7.45,400,12.9,,,4f709681678d,,,-m --host 127.0.0.1 --port 54989 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --poll 100
+prio2,1,26.2,400,14.7,,,4f709681678d,,,-m --host 127.0.0.1 --port 58572 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --prio 2
+prio2,2,26.44,400,6.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 58572 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --prio 2
+prio2,3,26.9,400,4.6,,,4f709681678d,,,-m --host 127.0.0.1 --port 58572 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 --prio 2
+strict6,1,25.84,400,5.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 65526 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 6 -C 555 --cpu-strict 1
+strict6,2,25.34,400,2.5,,,4f709681678d,,,-m --host 127.0.0.1 --port 65526 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 6 -C 555 --cpu-strict 1
+strict6,3,22.72,400,16.3,,,4f709681678d,,,-m --host 127.0.0.1 --port 65526 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 6 -C 555 --cpu-strict 1
+fitt512,1,27.57,400,5.6,,,1d34082c9263,,,-m --host 127.0.0.1 --port 50406 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -fitt 512
+fitt512,2,27.22,400,9.1,,,1d34082c9263,,,-m --host 127.0.0.1 --port 50406 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -fitt 512
+fitt512,3,28.61,400,7.5,,,1d34082c9263,,,-m --host 127.0.0.1 --port 50406 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -fitt 512
+t7,1,27.14,400,11.7,16.8,40.8,4f709681678d,,,-m --host 127.0.0.1 --port 59981 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 7
+t7,2,22.77,400,7.1,31.6,62.5,4f709681678d,,,-m --host 127.0.0.1 --port 59981 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 7
+t7,3,28.09,400,14.6,13.6,27.6,4f709681678d,,,-m --host 127.0.0.1 --port 59981 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 7
+t8b,1,28.65,400,7.2,13.8,30.7,4f709681678d,,,-m --host 127.0.0.1 --port 55522 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t8b,2,29.03,400,18.1,11.9,19.1,4f709681678d,,,-m --host 127.0.0.1 --port 55522 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t8b,3,28.47,400,8.5,12.5,18.2,4f709681678d,,,-m --host 127.0.0.1 --port 55522 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+t9,1,27.15,400,8.0,11.4,27.0,4f709681678d,,,-m --host 127.0.0.1 --port 55006 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 9
+t9,2,27.64,400,5.9,10.7,20.8,4f709681678d,,,-m --host 127.0.0.1 --port 55006 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 9
+t9,3,26.72,400,12.0,15.8,31.1,4f709681678d,,,-m --host 127.0.0.1 --port 55006 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 9
+t10,1,28.89,400,6.9,10.8,25.0,4f709681678d,,,-m --host 127.0.0.1 --port 61846 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 10
+t10,2,24.31,400,11.9,24.1,44.4,4f709681678d,,,-m --host 127.0.0.1 --port 61846 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 10
+t10,3,26.82,400,14.1,18.5,26.7,4f709681678d,,,-m --host 127.0.0.1 --port 61846 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 10
+t8lm,1,26.87,400,9.6,16.9,35.3,4f709681678d,,,-m --host 127.0.0.1 --port 64325 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --load-mode none
+t8lm,2,27.84,400,10.1,17.8,26.6,4f709681678d,,,-m --host 127.0.0.1 --port 64325 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --load-mode none
+t8lm,3,27.37,400,16.7,19.5,27.7,4f709681678d,,,-m --host 127.0.0.1 --port 64325 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --load-mode none
+t8p2,1,27.29,400,10.3,18.7,28.2,4f709681678d,,,-m --host 127.0.0.1 --port 53456 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --prio 2
+t8p2,2,27.84,400,13.8,16.5,26.3,4f709681678d,,,-m --host 127.0.0.1 --port 53456 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --prio 2
+t8p2,3,27.77,400,9.7,18.3,35.8,4f709681678d,,,-m --host 127.0.0.1 --port 53456 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --prio 2
+t8f512,1,28.92,400,7.0,17.7,27.5,1d34082c9263,,,-m --host 127.0.0.1 --port 50083 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512
+t8f512,2,28.26,400,7.4,17.5,26.3,1d34082c9263,,,-m --host 127.0.0.1 --port 50083 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512
+t8f512,3,29.3,400,9.3,13.2,19.7,1d34082c9263,,,-m --host 127.0.0.1 --port 50083 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512
+t8f512u256,1,29.46,400,11.0,12.5,22.4,1d34082c9263,,,-m --host 127.0.0.1 --port 55350 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+t8f512u256,2,29.29,400,7.5,12.1,18.3,1d34082c9263,,,-m --host 127.0.0.1 --port 55350 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+t8f512u256,3,30.01,400,8.3,9.7,18.8,1d34082c9263,,,-m --host 127.0.0.1 --port 55350 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+t8f256,1,28.03,400,13.0,17.3,28.1,4f709681678d,,,-m --host 127.0.0.1 --port 60341 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 256
+t8f256,2,28.35,400,10.0,19.2,36.7,4f709681678d,,,-m --host 127.0.0.1 --port 60341 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 256
+t8f256,3,29.92,400,8.8,11.6,18.4,4f709681678d,,,-m --host 127.0.0.1 --port 60341 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 256
+t8ngmod,1,38.97,400,11.1,10.9,17.0,59f322b2619f,345,228,-m --host 127.0.0.1 --port 59465 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+t8ngmod,2,60.3,400,8.3,13.0,16.3,59f322b2619f,384,352,-m --host 127.0.0.1 --port 59465 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+t8ngmod,3,60.14,400,9.1,14.3,39.0,59f322b2619f,384,352,-m --host 127.0.0.1 --port 59465 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+t8ngcache,1,29.81,400,8.4,11.9,17.8,0c45f4902b8a,418,303,-m --host 127.0.0.1 --port 63314 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+t8ngcache,2,33.08,400,14.1,22.9,32.4,7bc3d8f0f89f,384,328,-m --host 127.0.0.1 --port 63314 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+t8ngcache,3,35.51,400,15.5,17.4,27.8,7bc3d8f0f89f,369,334,-m --host 127.0.0.1 --port 63314 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+d_t8,1,27.84,400,12.0,10.7,21.2,15fcfdba775e,,,-m --host 127.0.0.1 --port 55139 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+d_t8,2,26.74,400,13.7,18.3,31.5,b2175cc14402,,,-m --host 127.0.0.1 --port 55139 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+d_t8,3,28.1,400,17.6,14.5,25.3,6f90b587557c,,,-m --host 127.0.0.1 --port 55139 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+d_t8ngmod,1,27.24,400,9.6,15.7,25.0,e3b0ad739fb6,64,18,-m --host 127.0.0.1 --port 64518 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+d_t8ngmod,2,25.97,400,16.6,12.7,19.2,b2175cc14402,64,1,-m --host 127.0.0.1 --port 64518 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+d_t8ngmod,3,25.05,400,13.3,22.4,45.3,7a3f8d157725,128,24,-m --host 127.0.0.1 --port 64518 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-mod
+d_t8ngcache,1,18.5,400,12.3,14.7,26.8,c79a1bfcff32,362,104,-m --host 127.0.0.1 --port 60621 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+d_t8ngcache,2,18.38,400,8.3,15.4,28.9,e43e14d8e977,361,115,-m --host 127.0.0.1 --port 60621 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+d_t8ngcache,3,21.79,400,14.1,14.5,28.8,b42dbd43a4e2,302,119,-m --host 127.0.0.1 --port 60621 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --spec-type ngram-cache
+b12032_t8,1,29.36,400,4.2,9.9,21.2,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 54463 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+b12032_t8,2,30.13,400,2.5,7.8,14.3,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 54463 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+b12032_t8,3,29.81,400,8.2,11.0,31.5,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 54463 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+cu12_t8,1,30.05,400,2.4,4.7,6.5,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 59895 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+cu12_t8,2,30.0,400,3.8,5.9,10.5,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 59895 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+cu12_t8,3,29.9,400,4.0,7.8,33.0,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 59895 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+cpumoe_t8,1,25.11,400,2.5,5.6,13.7,c5226160df16,,,-m --host 127.0.0.1 --port 61050 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --cpu-moe
+cpumoe_t8,2,25.16,400,3.6,6.0,9.6,c5226160df16,,,-m --host 127.0.0.1 --port 61050 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --cpu-moe
+cpumoe_t8,3,24.66,400,3.0,6.7,15.2,c5226160df16,,,-m --host 127.0.0.1 --port 61050 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 --cpu-moe
+ab1_new_t8,1,28.72,400,11.1,14.7,27.1,4f709681678d,,,-m --host 127.0.0.1 --port 49234 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab1_new_t8,2,29.4,400,10.1,9.3,16.2,4f709681678d,,,-m --host 127.0.0.1 --port 49234 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab1_new_t8,3,29.51,400,5.8,9.0,13.5,4f709681678d,,,-m --host 127.0.0.1 --port 49234 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab1_cu12_t8,1,29.38,400,4.2,8.6,20.7,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 60877 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab1_cu12_t8,2,29.45,400,4.5,8.5,15.9,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 60877 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab1_cu12_t8,3,28.97,400,4.1,13.4,22.6,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 60877 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_new_t8,1,28.66,400,7.7,11.5,19.6,4f709681678d,,,-m --host 127.0.0.1 --port 61729 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_new_t8,2,28.6,400,6.2,13.7,29.7,4f709681678d,,,-m --host 127.0.0.1 --port 61729 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_new_t8,3,28.34,400,10.2,11.6,26.1,4f709681678d,,,-m --host 127.0.0.1 --port 61729 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_cu12_t8,1,27.99,400,8.8,15.7,26.1,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 61820 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_cu12_t8,2,27.79,400,7.0,16.0,31.2,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 61820 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+ab2_cu12_t8,3,27.28,400,7.0,19.0,40.3,e4abfae7f0ec,,,-m --host 127.0.0.1 --port 61820 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+cu12_t8_mog,1,30.52,400,6.0,11.2,26.0,9a5251c06888,,,-m --host 127.0.0.1 --port 61872 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+cu12_t8_mog,2,29.77,400,9.8,13.7,25.8,9a5251c06888,,,-m --host 127.0.0.1 --port 61872 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+cu12_t8_mog,3,26.91,400,16.8,24.0,42.7,9a5251c06888,,,-m --host 127.0.0.1 --port 61872 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+new_t8_mog,1,29.01,400,14.1,13.9,25.2,1d34082c9263,,,-m --host 127.0.0.1 --port 53021 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+new_t8_mog,2,28.97,400,8.6,14.3,20.7,1d34082c9263,,,-m --host 127.0.0.1 --port 53021 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+new_t8_mog,3,29.09,400,11.3,13.2,17.1,1d34082c9263,,,-m --host 127.0.0.1 --port 53021 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8 -fitt 512 -ub 256
+v_t6,1,3.44,400,11.2,73.8,95.6,4f709681678d,,,-m --host 127.0.0.1 --port 59786 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+v_t6,2,23.75,400,19.3,38.2,57.0,4f709681678d,,,-m --host 127.0.0.1 --port 59786 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+v_t6,3,26.2,400,14.6,13.9,25.0,4f709681678d,,,-m --host 127.0.0.1 --port 59786 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+v_t8,1,29.13,400,5.7,10.1,14.5,4f709681678d,,,-m --host 127.0.0.1 --port 55556 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+v_t8,2,27.79,400,6.6,16.4,35.1,4f709681678d,,,-m --host 127.0.0.1 --port 55556 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+v_t8,3,29.15,400,6.3,9.5,13.4,4f709681678d,,,-m --host 127.0.0.1 --port 55556 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4 -t 8
+v_t6b,1,27.81,400,4.8,8.3,14.7,4f709681678d,,,-m --host 127.0.0.1 --port 49257 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+v_t6b,2,27.38,400,2.1,11.5,21.0,4f709681678d,,,-m --host 127.0.0.1 --port 49257 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
+v_t6b,3,27.29,400,7.6,14.2,21.3,4f709681678d,,,-m --host 127.0.0.1 --port 49257 -ngl auto -c 16384 -b 2048 -ub 512 -fa auto -ctk f16 -ctv f16 -np 1 -lv 4
