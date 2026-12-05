@@ -222,12 +222,12 @@ export default function Chat() {
       const reply = await api.chatSend(apiMessages, samp, (ev) => {
         if (ev.type === "content") liveRef.current.content += ev.text;
         else liveRef.current.reasoning += ev.text;
-        // One state update per frame, however many tokens arrived.
+        // Re-render at most every 100 ms: each render re-parses the whole reply as Markdown.
         if (!raf.current) {
-          raf.current = requestAnimationFrame(() => {
+          raf.current = window.setTimeout(() => {
             raf.current = 0;
             setLive({ ...liveRef.current });
-          });
+          }, 100);
         }
       }, target);
       if (reply.content || reply.reasoning) {
@@ -240,7 +240,7 @@ export default function Chat() {
     } catch (e) {
       toast(errText(e), "error");
     } finally {
-      cancelAnimationFrame(raf.current);
+      window.clearTimeout(raf.current);
       raf.current = 0;
       setLive(null);
       setBusy(false);
