@@ -48,6 +48,23 @@
 | `path add`／`status`／`remove` | 在真實 HKCU PATH 上測試前先備份；新增後移除，值逐位元相同，登錄類型（REG_SZ）保留 |
 | `tauri build --bundles nsis` | 成功；掛勾已編入，`File` 指令找不到 `runllama.exe` 時會讓建置失敗，因此建置成功即表示 CLI 已放進安裝檔 |
 
+### 桌面版與 CLI 同時運作（13:09–13:13）
+
+用本分支的 automation release 建置啟動桌面版（`RUNLLAMA_DATA_DIR` 指向同一個暫存資料夾、CDP 9777），用 DevTools Protocol 呼叫桌面版的 `server_start`、`server_stop`、`model_state`；同時在終端機執行 CLI。這次測試沒有其他 RunLlama 在執行，也持有鎖。
+
+| 項目 | 結果 |
+|---|---|
+| 桌面版載入 stories15M Q8_0 → CLI `ps` | 顯示該實例，擁有者為 `desktop app (pid 40700)` |
+| CLI `run stories15M.Q8 "Once upon a time"` | 「Using … already loaded by the desktop app」；用桌面版自動產生的金鑰正常回答，**沒有第二個 llama-server** |
+| CLI `load`／`serve` 同一模型 | 回報 `already_loaded`，不載入 |
+| CLI `unload`（不加 `--force`） | 拒絕卸載桌面版的模型，結束代碼 1 |
+| 桌面版卸載後，CLI `load` 同一模型，桌面版再 `server_start` 同一模型 | 桌面版收到 `{"kind":"loaded_elsewhere","message":"this model is already loaded by RunLlama CLI (pid 14432) at http://127.0.0.1:57197; …"}`，狀態維持 `idle`，llama-server 只有一個 |
+| 桌面版載入另一個模型（f16） | 允許；`ps` 同時列出 CLI 與桌面版各一個實例 |
+| CLI `unload stories15M.f16 --force` | 桌面版狀態變成 `failed`（`crashed`），符合 llama-server 被外部結束時的既有行為 |
+| 收尾 | `stop` 之後關閉測試用的桌面版；llama-server 0 個，`instances/` 為空 |
+
+未測：桌面版畫面上如何顯示 `loaded_elsewhere`（測試是直接呼叫指令，沒有截圖）。前端 `LoadFailure` 會顯示 `message` 文字，但沒有針對這個 kind 的在地化文案。
+
 測試中發現並修正：
 
 1. **管線卡住**：`serve -d`／`load` 的背景程序會繼承呼叫端的 stdout 管線，例如 `runllama serve -d \| tail` 會一直等到模型卸載才結束。現在產生背景程序前，會先把標準輸入、輸出、錯誤的控制代碼設為不可繼承。
@@ -55,7 +72,7 @@
 
 ## 尚未完成／未實測
 
-- **桌面版與 CLI 同時運作的 GUI 實測**：尚未執行。這台電腦上使用者自己開著一個桌面版（受單一執行個體限制），依協調規則不能關閉它。core 的保護（登錄＋`loaded_elsewhere`）兩個程序都會用到，目前已用 CLI 對 CLI 實測。使用者關閉桌面版後，再用 automation 建置補測。
+- 桌面版沒有針對 `loaded_elsewhere` 的在地化文案（目前顯示英文訊息）。
 - **安裝檔的 PATH 選項與安裝／解除安裝**：未實測。安裝會關閉所有 runllama-desktop.exe 並覆蓋使用者的安裝，因此由整合者在發布前統一測試。底層的 `runllama path add/remove` 已實測。
 - **`runllama keys`（API 金鑰建立、重設、撤銷、額度、用量）**：等「多金鑰 API 管理」分支（`feat/api-management`，`runllama_core::gateway::keys::KeyStore`）合併到 `nightly` 後再接上，目前尚未提供。
 - **`release.yml`**：`release/v0.2.0-assets` 分支還沒合併到 `nightly`。合併後，安裝版會透過 `beforeBundleCommand` 自動包含 CLI，不需要再改 workflow。屆時再檢查一次。
