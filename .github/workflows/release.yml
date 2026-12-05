@@ -93,7 +93,7 @@ jobs:
           if (-not $exists) {
             gh release create $env:TAG --draft --prerelease --title "RunLlama $env:TAG" --notes "Draft built by GitHub Actions. Release notes and signatures are added before publishing."
           }
-          gh release upload $env:TAG release-out/* --clobber
+          gh release upload $env:TAG (Get-ChildItem release-out -File).FullName --clobber
 
       - uses: actions/upload-artifact@v4
         with:
