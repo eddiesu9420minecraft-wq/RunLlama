@@ -203,19 +203,17 @@ pub async fn agent_run(
     let tools = AppTools { builtin: Builtin { db: state.db.clone(), owner: "app".into(), docs: doc_ids }, mcp: mcp_tools, mcp_specs, clients: &state.mcp };
 
     let cancel = Arc::new(Notify::new());
-    *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+    let token = state.agent_cancel.add(cancel.clone());
     let key = mgr.api_key();
     let res = agent::run(mgr.http(), &info.base_url, key.as_deref(), messages, &sampling, &tools, max_steps, cancel, |s| {
         let _ = on_step.send(s.clone());
     })
     .await;
-    *state.agent_cancel.lock().unwrap() = None;
+    state.agent_cancel.remove(token);
     res.map_err(e)
 }
 
 #[tauri::command]
 pub fn agent_cancel(state: State<'_, AppState>) {
-    if let Some(c) = state.agent_cancel.lock().unwrap().as_ref() {
-        c.notify_one();
-    }
+    state.agent_cancel.cancel_all();
 }
