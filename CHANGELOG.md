@@ -3,11 +3,26 @@
 All notable changes to RunLlama are recorded here. Dates are ISO 8601.
 Nothing in this file has been released; `v0.1.0-alpha` and `v0.2.0-alpha` are development builds.
 
+## [Unreleased] — vault:// storage URIs
+
+### Changed
+- **`ssd://` is now `vault://`.** RunLlama's persistent storage (database with chats, settings, launch profiles, benchmarks and AutoTune results; downloaded models; attachments) uses the Pikara storage URI `vault://`. `vault://` means persistent, **not encrypted**. Updates, uninstall and cleanup never delete it.
+  - `ssd://` still works. It is an alias that resolves to exactly the same path.
+  - Stored names are rewritten to `vault://` once at startup: the `autotune_last` result path, launch profiles, attachment and stats JSON, benchmark results, and `*.json` files in the vault root. The database is first backed up with `VACUUM INTO` to `runllama.db.pre-vault.bak`, and changed files to `<name>.pre-vault.bak`. Everything is rewritten in one transaction. If anything fails, the database rolls back, the files are restored, the old names keep working, and the next start tries again. Only the scheme prefix changes. No model or data file is moved, copied or downloaded. Chat text written by the user is never changed.
+- The resolver, moves, and the path / symlink / junction checks now come from the shared **`pikara-vfs`** crate (MIT, `crates/pikara-vfs`, vendored from CreateYourWorld `crates/pikara-vfs`). Moving the vault keeps rename-or-verified-copy with rollback.
+- The program-folder cleaner deletes through the `pikara-vfs` delete guard. A file inside the vault is never offered and never removed, even if the vault is the program folder (portable copy, `RUNLLAMA_DATA_DIR`).
+- UI: the Storage section shows `vault://` and says that it is persistent, not encrypted, and that `ssd://` still works.
+
+### Added
+- CLI: `runllama storage info [--json]`, `runllama storage resolve <uri>` (prints the path; for `ssd://` it says that `ssd://` is the old name of `vault://`), `runllama storage migrate-uris`.
+- Tauri API: `storage_resolve(uri)`. `storage_info` now includes `scheme`.
+- `docs/STORAGE.md`.
+
 ## [Unreleased] — perf/project-40
 
 ### Changed
 - **AutoTune** now tries threads = physical cores + 2 and a "more-on-gpu" setting (512 MiB VRAM margin, micro-batch 256), then measures the two best changes together; 400 tokens × 3 runs per setting. Qwen3.6-35B-A3B Q2_K_XL, same-session interleaved runs: CLI 26.67 → 29.99 tok/s, GUI 24.98 → 28.40 tok/s. 30 / 35 / 40 tok/s were not reached; the analysis is in `docs/PERF_PROJECT40.md`.
-- AutoTune and benchmark results are also written to `ssd://benchmarks/`.
+- AutoTune and benchmark results are also written to `ssd://benchmarks/` (now `vault://benchmarks/`, the same folder).
 
 ### Added
 - CLI: `runllama autotune <model>`; `--ubatch` and `--vram-margin` launch options.
@@ -25,7 +40,7 @@ Built on the `nightly` branch. Every item below was tested on the development ma
 - **Explore and Downloads** (5b8dcf7): Hugging Face search, repository details, per-file fit estimate, downloads with pause/resume (survives restarts), SHA-256 check, 1–6 parallel downloads, speed limit, free-space check, no duplicates, token stored in the Windows Credential Manager.
 - **Several models at once** (d770694): up to 3 extra models next to the main one, each its own llama-server on 127.0.0.1 with a random port and key; refused when the memory budget does not fit; chat can talk to any loaded model.
 - **Vision projector on demand** (70e8114, dd5facf): added when an image is sent (8.7 s on the 35B model), removed again from the chat bar. `docs/VISION_MODES.md`.
-- **`ssd://` storage root** (e52994e): one folder for the database, models, downloads and attachments; can be moved (same drive: rename; other drive: copy, verify, then remove); refuses the program folder, system folders, drive roots, links and non-empty folders.
+- **`ssd://` storage root** (e52994e; renamed `vault://` later, see above): one folder for the database, models, downloads and attachments; can be moved (same drive: rename; other drive: copy, verify, then remove); refuses the program folder, system folders, drive roots, links and non-empty folders.
 - **Clean-up of older versions** (924f93f): files an earlier RunLlama left in its program folder are listed in Settings and removed only after you confirm; development and portable copies are never scanned.
 - **AutoTune** (a6652a5): tries launch settings that do not change the output (flash attention, micro-batch, threads), loads each for real and measures generation, prompt, TTFT, load time, disk read, VRAM, RAM and CPU/GPU use; "apply and load" for the one you pick. File Engine token and line counts are now 64-bit.
 - **Long documents in chat** (af847da): attachments that do not fit in about half the context are indexed and only the parts matching the question are sent, each labelled with file, page and lines; the reply shows how much was sent. Short attachments are still sent whole, now marked as untrusted data.

@@ -17,6 +17,8 @@ futures-util = "0.3"
 sysinfo = "0.33"
 nvml-wrapper = "0.10"
 dirs = "5"
+# Shared Pikara storage URIs (vault://, ...). Vendored from CreateYourWorld/crates/pikara-vfs (see crates/pikara-vfs/vendor.json).
+pikara-vfs = { path = "../pikara-vfs" }
 thiserror = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }

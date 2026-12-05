@@ -114,7 +114,7 @@ enum Cmd {
     },
     /// Measure launch settings that keep the model and its quality unchanged
     /// (threads, VRAM margin, flash attention, micro-batch) and report the
-    /// fastest. Results are saved to ssd://benchmarks/.
+    /// fastest. Results are saved to vault://benchmarks/.
     Autotune {
         model: String,
         #[command(flatten)]
@@ -171,6 +171,24 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<ConfigCmd>,
     },
+    /// Persistent storage (vault://): where it is, and resolving names
+    Storage {
+        #[command(subcommand)]
+        action: Option<StorageCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum StorageCmd {
+    /// Show the vault:// root, its use and whether stored names were migrated
+    Info {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the file path for a vault:// name (the old ssd:// spelling works too)
+    Resolve { uri: String },
+    /// Rewrite stored ssd:// names to vault:// now (also runs automatically at start)
+    MigrateUris,
 }
 
 #[derive(Subcommand)]
@@ -188,6 +206,56 @@ enum ConfigCmd {
 }
 
 type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn cmd_storage(db: &runllama_core::db::Db, action: StorageCmd) -> AnyResult<()> {
+    use runllama_core::{paths, storage};
+    match action {
+        StorageCmd::Info { json } => {
+            let u = storage::usage(&paths::storage_base(), &paths::data_dir());
+            let migrated = db.get_setting(storage::URI_MIGRATION_KEY)?.as_deref() == Some("vault");
+            if json {
+                let mut v = serde_json::to_value(&u)?;
+                v["legacy_scheme"] = storage::LEGACY_SCHEME.into();
+                v["uris_migrated"] = migrated.into();
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            println!("{} -> {}", storage::SCHEME, u.root);
+            println!("  persistent: kept by updates, uninstall and cleanup (not encrypted)");
+            println!("  {} is accepted as the old name of {}", storage::LEGACY_SCHEME, storage::SCHEME);
+            println!("  stored names migrated to {}: {}", storage::SCHEME, if migrated { "yes" } else { "no" });
+            for (k, b) in &u.parts {
+                println!("  {k:<12} {}", mib(*b));
+            }
+            if let Some(to) = &u.pending_move_to {
+                println!("  moves to {to} at the next start");
+            }
+        }
+        StorageCmd::Resolve { uri } => {
+            let p = storage::resolve(&paths::data_dir(), &uri)?;
+            let canon = storage::canonical_uri(&uri);
+            if canon != uri {
+                eprintln!("note: {} is the old name; it is the same as {canon}", storage::LEGACY_SCHEME);
+            }
+            println!("{}", p.display());
+        }
+        StorageCmd::MigrateUris => {
+            let r = storage::migrate_legacy_uris(db, &paths::data_dir(), &paths::db_path())?;
+            if r.already_done {
+                println!("Stored names already use {}.", storage::SCHEME);
+            } else {
+                println!("Rewrote {} database values and {} files from {} to {}.", r.rows, r.files.len(), storage::LEGACY_SCHEME, storage::SCHEME);
+                if let Some(b) = &r.db_backup {
+                    println!("Database backup: {b}");
+                }
+                for (_, b) in &r.files {
+                    println!("File backup: {b}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 fn gib(b: u64) -> String {
     format!("{:.2} GiB", b as f64 / 1073741824.0)
@@ -631,6 +699,7 @@ async fn main() {
         }
         Cmd::Monitor { once, json } => cmd_monitor(once, json),
         Cmd::Config { action } => cmd_config(&db, action),
+        Cmd::Storage { action } => cmd_storage(&db, action.unwrap_or(StorageCmd::Info { json: false })),
     };
     // `advisor` is exercised by the desktop app; keep the CLI linked against the same code.
     let _ = advisor::kv_bytes_per_elem;

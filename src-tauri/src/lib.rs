@@ -95,6 +95,13 @@ fn storage_info() -> StorageInfo {
     storage_info_now()
 }
 
+/// The file path for a `vault://` name (the old `ssd://` spelling resolves
+/// to the same path).
+#[tauri::command]
+fn storage_resolve(uri: String) -> R<String> {
+    storage::resolve(&paths::data_dir(), &uri).map(|p| p.to_string_lossy().into_owned()).map_err(e)
+}
+
 /// Records a move of the storage root; it runs at the next start.
 #[tauri::command(async)]
 fn storage_move(new_root: String) -> R<StorageInfo> {
@@ -115,7 +122,7 @@ fn storage_cancel_move() -> R<StorageInfo> {
 #[tauri::command(async)]
 fn cleanup_scan() -> Vec<runllama_core::cleanup::Residue> {
     use runllama_core::cleanup;
-    cleanup::current_install().map(|(dir, exe)| cleanup::find_residue(&dir, &exe)).unwrap_or_default()
+    cleanup::current_install().map(|(dir, exe)| cleanup::find_removable_residue(&dir, &exe)).unwrap_or_default()
 }
 
 /// Removes files the user confirmed; each must still be in a fresh scan.
@@ -1255,6 +1262,7 @@ pub fn run() {
             server_start,
             server_stop,
             storage_info,
+            storage_resolve,
             storage_move,
             storage_cancel_move,
             app_restart,

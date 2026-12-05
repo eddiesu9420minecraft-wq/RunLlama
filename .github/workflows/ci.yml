@@ -29,7 +29,7 @@ jobs:
       - name: Frontend type-check and build
         run: npm run build
       - name: Core unit tests
-        run: cargo test -p runllama-core
+        run: cargo test -p pikara-vfs -p runllama-core
       - name: Build CLI
         run: cargo build -p runllama-cli
       - name: Check desktop app
@@ -49,5 +49,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p runllama-core
+      - run: cargo test -p pikara-vfs -p runllama-core
       - run: cargo build -p runllama-cli

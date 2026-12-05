@@ -1,0 +1,18 @@
+{
+  "source": "eddiesu9420minecraft-wq/CreateYourWorld",
+  "path": "crates/pikara-vfs",
+  "branch": "feat/vault-uris",
+  "version": "0.1.0",
+  "license": "MIT",
+  "note": "Vendored copy. Change pikara-vfs in CreateYourWorld first, then copy it here and update the hashes. Do not edit it here.",
+  "files": {
+    "Cargo.toml": "4645c46d77e16ffcac085715de725cb0c7b8e55e94fd931912b16155a253331b",
+    "LICENSE": "ad208c10d0cb5fde100b90ef9a062bec33e74b93540c280a1f36c844b4600fe0",
+    "README.md": "c8906275bcbc54c60f996c08459f80f269d2eaa8e482d85d45925047a58e1509",
+    "src/guard.rs": "1db0c3f8e29ccbbe2ab881460eb4099b647e8b4761d1ea737baaf0fd41f24a83",
+    "src/lib.rs": "1a445c890c2f387454772c781165781493b1c12847806c383b2d43bab7dc0b3c",
+    "src/location.rs": "ebff82863a72f7747cc0eeda99a76ffa54ac984d9f8db7316bcb8d8e3856a51a",
+    "src/migrate.rs": "eb1b035a51fa5afb91b289e0ba20cb1ac10aa676cabd793ac592cb4f6d94dcd0",
+    "src/safety.rs": "8eafd96913e08cbc1af8b6b85446e1e06269e1cef8c324e3f11f027d4d37695a"
+  }
+}

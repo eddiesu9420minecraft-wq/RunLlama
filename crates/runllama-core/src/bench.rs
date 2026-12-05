@@ -303,7 +303,7 @@ pub async fn run(
         cpu_name,
         ram_total,
     };
-    // Every measured run is also kept as a file in ssd://benchmarks/.
+    // Every measured run is also kept as a file in vault://benchmarks/.
     let _ = crate::autotune::save_to_storage("benchmark", &r);
     Ok(r)
 }

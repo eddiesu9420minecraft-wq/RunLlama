@@ -25,7 +25,7 @@
 - 輸出品質：
   - 改執行緒數，輸出逐字相同（SHA-256 一致；KL 散度 0.000001，首選 token 100% 相同）。
   - 多放一層專家到 GPU 時，因為 CPU 與 GPU 的浮點運算順序不同，輸出不再逐字相同。逐 token 解碼路徑的 KL 散度為 0.0005，PPL 比值 1.0003 ± 0.0015，統計上沒有差異，屬於 llama.cpp 自身 CPU 與 GPU 的正常數值差。
-- 整合：AutoTune 已加入這兩項候選，並自動測試「最佳兩項的組合」。結果寫入 `ssd://benchmarks/`（見第 5 節）。
+- 整合：AutoTune 已加入這兩項候選，並自動測試「最佳兩項的組合」。結果寫入 `vault://benchmarks/`（舊名 `ssd://benchmarks/`，見第 5 節）。
 
 ## 2. 測試方法
 
@@ -154,7 +154,7 @@
   5. `ubatch-1024` / `ubatch-2048`
 - **組合測試：** 單項都測完後，把超過「目前設定 +2%」的最佳兩項合併再測一次。兩項改同一個設定時不合併。
 - **測量長度：** 預設改為每組 400 tokens × 3 次。128 tokens × 2 次的波動和設定之間的差異一樣大。
-- **存檔：** AutoTune 結果寫入 `ssd://benchmarks/autotune-<時間>.json`，每次效能測試寫入 `ssd://benchmarks/benchmark-<時間>.json`。
+- **存檔：** AutoTune 結果寫入 `vault://benchmarks/autotune-<時間>.json`，每次效能測試寫入 `vault://benchmarks/benchmark-<時間>.json`（舊名 `ssd://`，指向同一個位置）。
 - **CLI：**
   - 新增 `runllama autotune <模型>`。
   - `benchmark` 與 `run` 等指令新增 `--ubatch`、`--vram-margin` 選項。
@@ -173,7 +173,7 @@
 | threads-8 + more-on-gpu | 29.48 | — |
 
 - 選出 threads-8。
-- 已存到 `ssd://benchmarks/autotune-20261205-095620.json`，副本在 `docs/perf40/autotune-cli-example.json`。
+- 已存到 `ssd://benchmarks/autotune-20261205-095620.json`（現在寫作 `vault://benchmarks/…`，是同一個檔案），副本在 `docs/perf40/autotune-cli-example.json`。
 - 單元測試：`autotune` 4 項通過，包含新增的組合測試。
 
 ## 6. 未完成與未驗證

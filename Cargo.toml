@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/runllama-core", "crates/runllama-cli", "src-tauri"]
+members = ["crates/pikara-vfs", "crates/runllama-core", "crates/runllama-cli", "src-tauri"]
 
 [workspace.package]
 version = "0.2.0-alpha"
