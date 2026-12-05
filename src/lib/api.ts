@@ -157,6 +157,35 @@ export interface DlConfig { max_parallel: number; limit_bps: number }
 export interface HubSettings { download_dir: string; free_bytes: number | null; config: DlConfig; has_token: boolean }
 export interface EnqueueReport { added: string[]; skipped: { file: string; reason: string; path: string | null }[] }
 
+
+// ---- API management (RunLlama's own API server) ----
+export interface ApiLimits {
+  daily_tokens: number | null; monthly_tokens: number | null; total_tokens: number | null;
+  rpm: number | null; tpm: number | null; max_concurrent: number | null;
+}
+export interface QuotaUsage { day: string; day_tokens: number; month: string; month_tokens: number; total_tokens: number }
+export interface ApiKey {
+  id: string; name: string; hint: string; status: "active" | "disabled" | "revoked";
+  created_at: string; rotated_at: string | null; last_used_at: string | null; expires_at: number | null;
+  models: string[]; limits: ApiLimits; quota: QuotaUsage;
+}
+export interface KeySpec { name: string; expires_at: number | null; models: string[]; limits: ApiLimits }
+export interface IssuedKey { key: ApiKey; secret: string }
+export interface UsageRow {
+  period: string; requests: number; ok: number; errors: number; rejected: number;
+  prompt_tokens: number; completion_tokens: number; latency_ms: number; gen_tokens: number; gen_ms: number;
+}
+export interface KeyStats {
+  total: UsageRow; avg_tps: number | null; avg_latency_ms: number | null; success_rate: number | null;
+  daily: UsageRow[]; monthly: UsageRow[];
+}
+export interface GatewayConfig { port: number; lan: boolean; autostart: boolean }
+export interface GatewayStatus {
+  running: boolean; host: string; port: number; base_url: string; lan: boolean; started_at: string | null;
+  inflight: number; auth_failures: number; models: string[];
+}
+export interface ApiOverview { status: GatewayStatus; config: GatewayConfig }
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   storageInfo: () => invoke<StorageInfo>("storage_info"),
@@ -224,6 +253,20 @@ export const api = {
   serverInfo: () => invoke<ServerInfo | null>("server_info"),
   serverLog: () => invoke<string[]>("server_log"),
   serverApiKey: () => invoke<string | null>("server_api_key"),
+  apiOverview: () => invoke<ApiOverview>("api_overview"),
+  apiConfigSet: (config: GatewayConfig) => invoke<ApiOverview>("api_config_set", { config }),
+  apiServerStart: () => invoke<ApiOverview>("api_server_start"),
+  apiServerStop: () => invoke<ApiOverview>("api_server_stop"),
+  apiServerRestart: () => invoke<ApiOverview>("api_server_restart"),
+  apiKeysList: () => invoke<ApiKey[]>("api_keys_list"),
+  apiKeyCreate: (spec: KeySpec) => invoke<IssuedKey>("api_key_create", { spec }),
+  apiKeyUpdate: (id: string, spec: KeySpec) => invoke<ApiKey>("api_key_update", { id, spec }),
+  apiKeyReset: (id: string) => invoke<IssuedKey>("api_key_reset", { id }),
+  apiKeySetEnabled: (id: string, enabled: boolean) => invoke<ApiKey>("api_key_set_enabled", { id, enabled }),
+  apiKeyRevoke: (id: string) => invoke<ApiKey>("api_key_revoke", { id }),
+  apiKeyDelete: (id: string) => invoke<void>("api_key_delete", { id }),
+  apiKeyResetUsage: (id: string, history: boolean) => invoke<ApiKey>("api_key_reset_usage", { id, history }),
+  apiStats: (id: string | null, days: number) => invoke<KeyStats>("api_stats", { id, days }),
   poolBudget: (params: LaunchParams) => invoke<PoolBudget>("pool_budget", { params }),
   poolLoad: (params: LaunchParams) => invoke<ModelState[]>("pool_load", { params }),
   poolStop: (modelPath: string) => invoke<ModelState[]>("pool_stop", { modelPath }),

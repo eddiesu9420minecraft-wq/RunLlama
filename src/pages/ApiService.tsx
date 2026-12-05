@@ -22,7 +22,7 @@ export default function ApiService() {
   return (
     <div className="page">
       <div className="page-inner" style={{ maxWidth: 820 }}>
-        <div className="page-head"><h1>{t("api_title")}</h1><InfoTip text={[t("api_intro"), t("api_lan_hint"), t("api_standalone_note")].join(String.fromCharCode(10))} /></div>
+        <div className="page-head"><h1>{t("api_title")}</h1><InfoTip text={[t("api_intro"), t("api_lan_hint"), t("api_mgmt_hint")].join(String.fromCharCode(10))} /></div>
 
         {!server ? (
           <div className="panel panel-pad row">

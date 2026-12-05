@@ -6,7 +6,7 @@ import { bytes } from "./format";
 
 export type Theme = "system" | "light" | "dark";
 export type Page =
-  | "home" | "chat" | "explore" | "models" | "image" | "video" | "voice" | "agent" | "mcp" | "api"
+  | "home" | "chat" | "explore" | "models" | "image" | "video" | "voice" | "agent" | "mcp" | "api" | "apikeys"
   | "downloads" | "bench" | "monitor" | "settings";
 
 export interface LoadState {
