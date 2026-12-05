@@ -1,20 +1,29 @@
 # Changelog
 
 All notable changes to RunLlama are recorded here. Dates are ISO 8601.
-Nothing in this file has been released; `v0.1.0-alpha` and `v0.2.0-alpha` are development builds.
+`v0.2.0-alpha` is the first public Pre-release. `v0.1.0-alpha` was a development stage and was never released.
+中文版更新日誌：[docs/RELEASE_NOTES_v0.2.0-alpha.md](docs/RELEASE_NOTES_v0.2.0-alpha.md)。
 
-## [Unreleased] — perf/project-40
+## [0.2.0-alpha] — 2026-12-05 (Pre-release)
 
-### Changed
+First public Pre-release, for Windows x64: an installer and a portable zip, both built by GitHub Actions, with `SHA256SUMS.txt`. Every item below was tested on the development machine (RTX 4050 Laptop 6 GB, Ryzen 7 7445HS, 32 GB, Windows 11) unless it says otherwise. Details and measurements are in `NIGHTLY_PROGRESS.md` and the documents under `docs/`.
+
+### Added — release
+- **Portable build**: `RunLlama_<version>_x64-portable.zip`. An empty `portable` file next to the program keeps all data in a `data` folder beside it. An installed copy (one with `uninstall.exe`) is never treated as portable.
+- **Release workflow** (`.github/workflows/release.yml`): builds the NSIS installer, the portable zip and `SHA256SUMS.txt` on Windows, refuses to ship `.gguf`, `.db`, `.env` or `.key` files, and attaches everything to a draft Pre-release.
+- **Installation guide** with system requirements, in Chinese and English: `docs/INSTALL.md`.
+
+### Changed — Project 40 (AutoTune)
 - **AutoTune** now tries threads = physical cores + 2 and a "more-on-gpu" setting (512 MiB VRAM margin, micro-batch 256), then measures the two best changes together; 400 tokens × 3 runs per setting. Qwen3.6-35B-A3B Q2_K_XL, same-session interleaved runs: CLI 26.67 → 29.99 tok/s, GUI 24.98 → 28.40 tok/s. 30 / 35 / 40 tok/s were not reached; the analysis is in `docs/PERF_PROJECT40.md`.
 - AutoTune and benchmark results are also written to `ssd://benchmarks/`.
-
-### Added
 - CLI: `runllama autotune <model>`; `--ubatch` and `--vram-margin` launch options.
 
-## [0.2.0-alpha] — 2026-12-05 (unreleased)
-
-Built on the `nightly` branch. Every item below was tested on the development machine (RTX 4050 Laptop 6 GB, Ryzen 7 7445HS, 32 GB, Windows 11) unless it says otherwise. Details and measurements are in `NIGHTLY_PROGRESS.md` and the documents under `docs/`.
+### Changed — user interface
+- Apple-style redesign: the sidebar switches between icons only and expanded, with tooltips; a status bar shows the model state, last reply speed, context use, GPU layers, VRAM and RAM.
+- About 61% less text in the UI: page introductions and hints moved into info tips; advanced launch options and technical details are in folded sections. Warnings about deleting files, LAN access, MCP permissions and memory stay visible.
+- Lucide icons only, no emoji. Image, video and voice pages (not built yet) are hidden unless "Show features that are not out yet" is on.
+- Chat redraws a streaming reply at most every 100 ms. With Qwen3-4B, WebView2 CPU while streaming fell from 49.9% to 14.6% of one core.
+- Details: `docs/UI_REDESIGN_2026-12-05.md`.
 
 ### Fixed
 - Generation slowdown on large models with a vision projector: the projector is no longer always placed on the GPU. In "auto" it is loaded only when it fits, otherwise when an image is sent (70e8114). Qwen3.6-35B-A3B Q2_K_XL: 22.0 → 25.1 tok/s in the GUI while a video was playing; a quieter rerun with the CLI benchmark (ctx 16384, 400 tokens × 3) gave 27.43 / 28.11 / 28.14, average **27.89 tok/s**. See `docs/PERF_REGRESSION_2026-12-04.md`.
