@@ -52,7 +52,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $out = "dist"; New-Item -ItemType Directory $out | Out-Null
+          $out = "release-out"; New-Item -ItemType Directory $out | Out-Null
           $setup = "RunLlama_${env:VERSION}_x64-setup.exe"
           Copy-Item "target/release/bundle/nsis/$setup" "$out/$setup"
 
@@ -87,9 +87,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --draft --prerelease --title "RunLlama $env:TAG" --notes "Draft built by GitHub Actions. Release notes and signatures are added before publishing."
           }
-          gh release upload $env:TAG dist/* --clobber
+          gh release upload $env:TAG release-out/* --clobber
 
       - uses: actions/upload-artifact@v4
         with:
           name: runllama-${{ env.VERSION }}-windows-x64
-          path: dist/*
+          path: release-out/*
