@@ -15,17 +15,17 @@
 
 | # | 項目 | 狀態 | Commit |
 |---|---|---|---|
-| 0 | 效能回退調查與修復（mmproj 佔 VRAM） | 完成，已實測；2026-12-05 重測 27.89 tok/s，達到 27.5 目標 | c9bc9df |
-| 0 | File Engine 核心（解析、分塊、BM25、隔離） | 完成，已接入聊天並實測（GUI） | 7c196cb、見下方 |
-| 1 | Hugging Face 模型探索 | 完成，已實測（GUI） | 125a805 |
-| 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | 完成，已實測（整合測試 + GUI） | 125a805 |
-| 3 | 多模型同時載入與記憶體預算 | 完成，已實測（小模型） | b01bcfb |
-| 4 | 上傳與 mmproj 動態載入 | 動態載入與卸載完成，已實測；常駐與動態比較見 `docs/VISION_MODES.md`；File Engine 尚未接入聊天 | c9bc9df、19a35ad |
-| 5 | `ssd://` 持久化儲存 | 完成，已實測（單元測試 + GUI 搬移） | d4e955d |
-| 6 | 更新後舊版 EXE 殘留清理 | 完成，已實測（單元測試 + 模擬安裝資料夾 GUI） | 02d6f82 |
-| 7 | AutoTune（含 64 位元 token 統計） | 完成，已實測（GUI，4B 模型） | ec32ccb |
-| 8 | Rust 推論引擎（正確性優先） | 實驗性完成（只有 CLI），已與 llama.cpp 對照 | 71a5cde；`docs/RUST_ENGINE.md` |
-| 9 | Agent、MCP、創作功能 | Agent 與 MCP 完成並實測（GUI）；File Engine 已接入聊天；創作功能（圖片、影片、語音）未開始 | 2bbbbc5、見下方 |
+| 0 | 效能回退調查與修復（mmproj 佔 VRAM） | 完成，已實測；2026-12-05 重測 27.89 tok/s，達到 27.5 目標 | 70e8114 |
+| 0 | File Engine 核心（解析、分塊、BM25、隔離） | 完成，已接入聊天並實測（GUI） | bdf81cb、見下方 |
+| 1 | Hugging Face 模型探索 | 完成，已實測（GUI） | 5b8dcf7 |
+| 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | 完成，已實測（整合測試 + GUI） | 5b8dcf7 |
+| 3 | 多模型同時載入與記憶體預算 | 完成，已實測（小模型） | d770694 |
+| 4 | 上傳與 mmproj 動態載入 | 動態載入與卸載完成，已實測；常駐與動態比較見 `docs/VISION_MODES.md`；File Engine 尚未接入聊天 | 70e8114、dd5facf |
+| 5 | `ssd://` 持久化儲存 | 完成，已實測（單元測試 + GUI 搬移） | e52994e |
+| 6 | 更新後舊版 EXE 殘留清理 | 完成，已實測（單元測試 + 模擬安裝資料夾 GUI） | 924f93f |
+| 7 | AutoTune（含 64 位元 token 統計） | 完成，已實測（GUI，4B 模型） | a6652a5 |
+| 8 | Rust 推論引擎（正確性優先） | 實驗性完成（只有 CLI），已與 llama.cpp 對照 | b2452ae；`docs/RUST_ENGINE.md` |
+| 9 | Agent、MCP、創作功能 | Agent 與 MCP 完成並實測（GUI）；File Engine 已接入聊天；創作功能（圖片、影片、語音）未開始 | af847da、見下方 |
 | 10 | 整體測試、效能驗收、更新日誌 | 完成：版本 0.2.0-alpha、14 頁巡覽 0 錯誤、35B 重測 27.89 tok/s、發行版與安裝檔已建置；報告見 `docs/NIGHTLY_REPORT_2026-12-05.md` | 見最後的 commit |
 
 ## 工作紀錄

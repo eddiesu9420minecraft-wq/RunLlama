@@ -17,38 +17,38 @@
 
 | # | 項目 | 狀態 | Commit |
 |---|---|---|---|
-| 0 | 效能回退修復（mmproj 佔 VRAM） | ✅ 完成；重測 **27.89 tok/s**，達到 27.5 目標 | c9bc9df |
-| 1 | Hugging Face 模型探索 | ✅ GUI 實測 | 125a805 |
-| 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | ✅ 整合測試 + GUI 實測 | 125a805 |
-| 3 | 多模型同時載入與記憶體預算 | ✅ 用小模型實測 | b01bcfb |
-| 4 | 上傳與 mmproj 動態載入、卸載 | ✅ GUI 實測 | c9bc9df、19a35ad |
-| 5 | `ssd://` 持久化儲存 | ✅ 單元測試 + GUI 搬移 | d4e955d |
-| 6 | 更新後舊版 EXE 殘留清理 | ✅ 單元測試 + 模擬安裝資料夾 GUI | 02d6f82 |
-| 7 | AutoTune（含 64 位元 token 統計） | ✅ GUI 實測（4B 模型） | ec32ccb |
-| 8 | Rust 推論引擎 | 🧪 實驗性完成（只有 CLI），已與 llama.cpp 對照 | 71a5cde |
-| 9a | File Engine 接入聊天（長文件問答與來源） | ✅ GUI 實測 | 2bbbbc5 |
-| 9b | Agent（本機唯讀工具） | ✅ GUI 實測 | 73281a9 |
-| 9c | MCP 用戶端（stdio） | ✅ 整合測試 + GUI 實測 | 73281a9 |
+| 0 | 效能回退修復（mmproj 佔 VRAM） | ✅ 完成；重測 **27.89 tok/s**，達到 27.5 目標 | 70e8114 |
+| 1 | Hugging Face 模型探索 | ✅ GUI 實測 | 5b8dcf7 |
+| 2 | 下載：暫停、續傳、SHA256、空間檢查、並行、限速 | ✅ 整合測試 + GUI 實測 | 5b8dcf7 |
+| 3 | 多模型同時載入與記憶體預算 | ✅ 用小模型實測 | d770694 |
+| 4 | 上傳與 mmproj 動態載入、卸載 | ✅ GUI 實測 | 70e8114、dd5facf |
+| 5 | `ssd://` 持久化儲存 | ✅ 單元測試 + GUI 搬移 | e52994e |
+| 6 | 更新後舊版 EXE 殘留清理 | ✅ 單元測試 + 模擬安裝資料夾 GUI | 924f93f |
+| 7 | AutoTune（含 64 位元 token 統計） | ✅ GUI 實測（4B 模型） | a6652a5 |
+| 8 | Rust 推論引擎 | 🧪 實驗性完成（只有 CLI），已與 llama.cpp 對照 | b2452ae |
+| 9a | File Engine 接入聊天（長文件問答與來源） | ✅ GUI 實測 | af847da |
+| 9b | Agent（本機唯讀工具） | ✅ GUI 實測 | d1f21c1 |
+| 9c | MCP 用戶端（stdio） | ✅ 整合測試 + GUI 實測 | d1f21c1 |
 | 9d | 創作功能（圖片、影片、語音） | ❌ 未開始：需要額外執行環境與模型下載 | — |
 | 10 | 整體測試、效能驗收、更新日誌、交付 | ✅ | 本報告的 commit |
 
 ## 3. Commit 清單（`main..nightly`，舊到新）
 
 ```
-7c196cb File Engine core: parsing, chunking, BM25 search and per-owner index
-c9bc9df Fix generation slowdown caused by always loading the vision projector
-125a805 Hugging Face model explore and download manager
-4cd583c Nightly progress: HF explore/download tested
-b01bcfb Load extra models next to the main one, with a memory budget
-7b1a704 Nightly progress: multi-model loading
-19a35ad Unload the vision projector again after on-demand use; document modes
-d4e955d ssd:// storage root: movable, link-safe, never inside the program folder
-02d6f82 Clean up files an older version left in the program folder
-8637190 Nightly progress: storage and cleanup
-ec32ccb AutoTune: measure launch settings that keep output identical
-71a5cde Experimental Rust inference engine (CPU, llama architecture)
-2bbbbc5 File Engine in chat: send matching parts of long documents with sources
-73281a9 Agent with local read-only tools, and an MCP client (stdio)
+bdf81cb File Engine core: parsing, chunking, BM25 search and per-owner index
+70e8114 Fix generation slowdown caused by always loading the vision projector
+5b8dcf7 Hugging Face model explore and download manager
+eede74c Nightly progress: HF explore/download tested
+d770694 Load extra models next to the main one, with a memory budget
+04e7971 Nightly progress: multi-model loading
+dd5facf Unload the vision projector again after on-demand use; document modes
+e52994e ssd:// storage root: movable, link-safe, never inside the program folder
+924f93f Clean up files an older version left in the program folder
+e808271 Nightly progress: storage and cleanup
+a6652a5 AutoTune: measure launch settings that keep output identical
+b2452ae Experimental Rust inference engine (CPU, llama architecture)
+af847da File Engine in chat: send matching parts of long documents with sources
+d1f21c1 Agent with local read-only tools, and an MCP client (stdio)
 （最後一個 commit：版本 0.2.0-alpha、CHANGELOG、README、本報告）
 ```
 
