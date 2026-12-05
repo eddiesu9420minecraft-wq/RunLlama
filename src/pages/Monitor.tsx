@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bytes, num, pct } from "../lib/format";
 import { useStore } from "../lib/store";
+import { InfoTip } from "../components/ui";
 import { useSnapshot } from "./Home";
 
 const HISTORY = 90;
@@ -26,10 +27,10 @@ function useHistory(value: number | null | undefined, ts: number | undefined): n
   return ref.current;
 }
 
-function Tile(p: { title: string; value: string; sub?: string; data: number[]; max: number; shared?: boolean }) {
+function Tile(p: { title: string; tip?: string; value: string; sub?: string; data: number[]; max: number; shared?: boolean }) {
   return (
     <div className="panel panel-pad">
-      <div className="row"><span className="muted grow ellipsis">{p.title}</span><span className="faint small">{p.sub}</span></div>
+      <div className="row"><span className="muted grow ellipsis">{p.title}{p.tip && <> <InfoTip text={p.tip} /></>}</span><span className="faint small">{p.sub}</span></div>
       <div className="mon-val">{p.value}</div>
       <Spark data={p.data} max={p.max} shared={p.shared} />
     </div>
@@ -53,7 +54,7 @@ export default function Monitor() {
   return (
     <div className="page">
       <div className="page-inner">
-        <div className="page-head"><h1>{t("mon_title")}</h1></div>
+        <div className="page-head"><h1>{t("mon_title")}</h1><InfoTip text={t("mon_sources")} /></div>
 
         <div className="mon-grid">
           <Tile title={`${t("mon_cpu")} · ${snap?.cpu_name ?? ""}`} sub={snap ? `${snap.cpu_threads} ${t("mon_threads")}` : ""}
@@ -66,14 +67,13 @@ export default function Monitor() {
                 value={main.dedicated_used == null ? "—" : bytes(main.dedicated_used, 2)} data={vramH} max={100} />
               <Tile title={t("mon_util")} sub={main.util_percent == null ? na : ""}
                 value={main.util_percent == null ? "—" : `${main.util_percent.toFixed(0)}%`} data={utilH} max={100} />
-              <Tile title={t("mon_shared")} sub={`${bytes(main.shared_used, 2)} / ${bytes(main.shared_total, 2)}`}
+              <Tile title={t("mon_shared")} tip={t("mon_shared_note")} sub={`${bytes(main.shared_used, 2)} / ${bytes(main.shared_total, 2)}`}
                 value={main.shared_used == null ? "—" : bytes(main.shared_used, 2)} data={sharedH} max={100} shared />
               <div className="panel panel-pad">
                 <dl className="kv">
                   <dt>{t("mon_temp")}</dt><dd>{main.temp_c == null ? na : `${main.temp_c.toFixed(0)} °C`}</dd>
                   <dt>{t("mon_power")}</dt><dd>{main.power_w == null ? na : `${main.power_w.toFixed(1)} W`}</dd>
                 </dl>
-                <div className="note" style={{ marginTop: 12 }}>{t("mon_shared_note")}</div>
               </div>
             </>
           )}
@@ -114,7 +114,6 @@ export default function Monitor() {
             </dl>
           ) : <span className="muted">{t("no_model_loaded")}</span>}
         </div>
-        <div className="faint small" style={{ marginTop: 14 }}>{t("mon_sources")}</div>
       </div>
     </div>
   );

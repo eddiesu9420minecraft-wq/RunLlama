@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Eye, ExternalLink, Heart, Lock, Search } from "lucide-react";
+import { Compass, Download, Eye, ExternalLink, Heart, Lock, Search } from "lucide-react";
 import { api, errText, type FileOption, type RepoDetail, type RepoSummary, type Snapshot } from "../lib/api";
 import { confirmDialog } from "../lib/overlay";
 import { bytes, int } from "../lib/format";
 import type { TKey } from "../lib/i18n";
+import { InfoTip } from "../components/ui";
 import { useStore } from "../lib/store";
 
 const SORTS: [string, TKey][] = [["trendingScore", "ex_sort_trending"], ["downloads", "ex_sort_downloads"], ["likes", "ex_sort_likes"], ["lastModified", "ex_sort_updated"]];
@@ -103,7 +104,7 @@ export default function Explore() {
     <div className="page">
       <div className="page-inner" style={{ maxWidth: 1240 }}>
         <div className="page-head">
-          <h1>{t("nav_explore")}</h1>
+          <h1 style={{ flex: "none" }}>{t("nav_explore")}</h1><InfoTip text={t("ex_source_note")} /><span className="grow" />
           <form className="row" style={{ flex: 1, maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); void search(query, sort); }}>
             <input className="input" placeholder={t("ex_search_ph")} value={query} onChange={(e) => setQuery(e.target.value)} />
             <select className="select" style={{ width: 130 }} value={sort} onChange={(e) => { setSort(e.target.value); void search(query, e.target.value); }}>
@@ -112,7 +113,6 @@ export default function Explore() {
             <button className="btn primary" disabled={searching} type="submit"><Search size={15} />{t("ex_search")}</button>
           </form>
         </div>
-        <div className="muted small" style={{ marginBottom: 10 }}>{t("ex_source_note")}</div>
 
         <div className="explore">
           <div className="panel explore-list">
@@ -144,7 +144,7 @@ export default function Explore() {
 
           <div className="panel explore-detail">
             {!selected ? (
-              <div className="empty"><div><h3>{t("ex_pick_title")}</h3><div>{t("ex_pick_hint")}</div></div></div>
+              <div className="empty"><div><div className="empty-icon"><Compass size={22} /></div><h3>{t("ex_pick_title")}</h3></div></div>
             ) : loadingDetail || !detail ? (
               <div className="panel-pad muted">{loadingDetail ? t("ex_loading") : ""}</div>
             ) : (

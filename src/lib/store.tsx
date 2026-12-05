@@ -52,6 +52,15 @@ interface Store {
   /** Loads a model next to the main one; false when refused (a toast says why). */
   loadExtra: (params: LaunchParams) => Promise<boolean>;
   unloadExtra: (path: string) => Promise<void>;
+  /** Sidebar shows icons only. */
+  navCollapsed: boolean;
+  setNavCollapsed: (v: boolean) => void;
+  /** Shows pages of features that are not implemented yet. */
+  showPlanned: boolean;
+  setShowPlanned: (v: boolean) => void;
+  /** Speed of the last finished chat reply, for the status bar. */
+  lastGen: { tps: number | null; tokens: number | null; ctx: number | null } | null;
+  setLastGen: (v: { tps: number | null; tokens: number | null; ctx: number | null } | null) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -81,6 +90,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Store["toasts"]>([]);
   const [launchFor, setLaunchFor] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [navCollapsed, setNavCollapsedState] = useState(false);
+  const [showPlanned, setShowPlannedState] = useState(false);
+  const [lastGen, setLastGen] = useState<Store["lastGen"]>(null);
+  const setNavCollapsed = useCallback((v: boolean) => { setNavCollapsedState(v); void api.settingsSet("nav_collapsed", v ? "1" : "0"); }, []);
+  const setShowPlanned = useCallback((v: boolean) => { setShowPlannedState(v); void api.settingsSet("show_planned", v ? "1" : "0"); }, []);
   const toastId = useRef(0);
 
   const toast = useCallback((msg: string, kind: "info" | "error" = "info") => {
@@ -137,6 +151,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const s = await api.settingsAll();
         if (s.lang === "zh-TW" || s.lang === "zh-CN" || s.lang === "en") setLangState(s.lang);
         if (s.theme === "light" || s.theme === "dark" || s.theme === "system") setThemeState(s.theme);
+        setNavCollapsedState(s.nav_collapsed === "1");
+        setShowPlannedState(s.show_planned === "1");
         if (s.sampling) {
           try {
             setSamplingState({ ...defaultSampling, ...JSON.parse(s.sampling) });
@@ -256,7 +272,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     lang, setLang, theme, setTheme, t, page, setPage, models, refreshModels, model, server,
     load, loadModel, loadModelByPath, unloadModel, clearFailure, reopenFailure, sampling, setSampling, toast, toasts,
     launchFor, setLaunchFor, logOpen, setLogOpen, pool, loadExtra, unloadExtra,
-  }), [pool, loadExtra, unloadExtra, lang, setLang, theme, setTheme, t, page, models, refreshModels, model, server, load, loadModel,
+    navCollapsed, setNavCollapsed, showPlanned, setShowPlanned, lastGen, setLastGen,
+  }), [navCollapsed, setNavCollapsed, showPlanned, setShowPlanned, lastGen, pool, loadExtra, unloadExtra, lang, setLang, theme, setTheme, t, page, models, refreshModels, model, server, load, loadModel,
     loadModelByPath, unloadModel, clearFailure, reopenFailure, sampling, setSampling, toast, toasts, launchFor, logOpen]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

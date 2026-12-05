@@ -6,6 +6,7 @@ import { confirmDialog } from "../lib/overlay";
 import { bytes, fileSize } from "../lib/format";
 import type { TKey } from "../lib/i18n";
 import { useStore } from "../lib/store";
+import { Fold, InfoTip } from "./ui";
 
 /** `ssd://` storage root: where it is, what uses the space, and moving it. */
 export default function StorageSection() {
@@ -52,18 +53,18 @@ export default function StorageSection() {
 
   return (
     <>
-      <h2>{t("st_title")}</h2>
+      <h2>{t("st_title")} <InfoTip text={t("st_hint")} /></h2>
       <div className="panel panel-pad">
         <div className="row" style={{ marginBottom: 10 }}>
           <span className="mono selectable grow ellipsis" title={info.root}>ssd:// → {info.root}</span>
           {!info.overridden && !info.pending_move_to && <button className="btn sm" onClick={() => void move()}><FolderInput size={13} />{t("st_move")}</button>}
         </div>
-        <dl className="kv small">
-          {info.parts.map(([k, v]) => (<Fragment key={k}><dt>{t(("st_part_" + k) as TKey)}</dt><dd>{fileSize(v)}</dd></Fragment>))}
-          <dt>{t("st_total")}</dt><dd>{fileSize(total)}</dd>
-          <dt>{t("st_free")}</dt><dd>{info.free_bytes != null ? bytes(info.free_bytes, 1) : "—"}</dd>
-        </dl>
-        {info.overridden && <div className="note" style={{ marginTop: 10 }}>{t("st_overridden")}</div>}
+        <Fold title={`${t("st_total")} ${fileSize(total)} · ${t("st_free")} ${info.free_bytes != null ? bytes(info.free_bytes, 1) : "—"}`}>
+          <dl className="kv small">
+            {info.parts.map(([k, v]) => (<Fragment key={k}><dt>{t(("st_part_" + k) as TKey)}</dt><dd>{fileSize(v)}</dd></Fragment>))}
+          </dl>
+        </Fold>
+        {info.overridden && <div className="faint small row" style={{ gap: 4 }}>RUNLLAMA_DATA_DIR <InfoTip text={t("st_overridden")} /></div>}
         {info.pending_move_to && (
           <div className="note warn row" style={{ marginTop: 10, flexWrap: "wrap" }}>
             <span className="grow">{t("st_pending", { to: info.pending_move_to })}</span>
@@ -80,7 +81,6 @@ export default function StorageSection() {
             {last.skipped_links.length > 0 && <div className="small">{t("st_skipped_links", { n: last.skipped_links.length })}</div>}
           </div>
         )}
-        <div className="faint small" style={{ marginTop: 10 }}>{t("st_hint")}</div>
         {residue.length > 0 && (
           <div className="note warn" style={{ marginTop: 10 }}>
             <div className="row">

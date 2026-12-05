@@ -4,6 +4,7 @@ import { FolderOpen, Pencil, Plug, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { api, errText, type McpServer, type McpTool } from "../lib/api";
 import { confirmDialog } from "../lib/overlay";
 import type { TKey } from "../lib/i18n";
+import { InfoTip } from "../components/ui";
 import { useStore } from "../lib/store";
 
 const EMPTY: McpServer = { id: "", name: "", command: "", args: [], enabled: true, allowed: [] };
@@ -57,23 +58,21 @@ export default function Mcp() {
     <div className="page">
       <div className="page-inner">
         <div className="page-head">
-          <h1>{t("nav_mcp")}</h1><span className="badge faint">alpha</span>
+          <h1 style={{ flex: "none" }}>{t("nav_mcp")}</h1><InfoTip text={t("mcp_intro")} />
           <span className="grow" />
           {!edit && <button className="btn primary" onClick={() => setEdit({ ...EMPTY, argsText: "" })}><Plus size={13} />{t("mcp_add")}</button>}
         </div>
-        <div className="faint small" style={{ marginBottom: 8 }}>{t("mcp_intro")}</div>
         <div className="note warn small" style={{ marginBottom: 14 }}>{t("mcp_warn")}</div>
 
         {edit && (
           <div className="panel panel-pad mcp-form" style={{ marginBottom: 16 }}>
             <label className="small muted">{t("mcp_name")}</label>
             <input className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
-            <label className="small muted">{t("mcp_command")}</label>
+            <label className="small muted">{t("mcp_command")} <InfoTip text={t("mcp_command_hint")} /></label>
             <div className="row" style={{ gap: 6 }}>
               <input className="input grow" value={edit.command} onChange={(e) => setEdit({ ...edit, command: e.target.value })} />
               <button className="btn icon" onClick={() => void browse()}><FolderOpen size={14} /></button>
             </div>
-            <div className="faint small">{t("mcp_command_hint")}</div>
             <label className="small muted">{t("mcp_args")}</label>
             <textarea className="input" rows={3} value={edit.argsText} onChange={(e) => setEdit({ ...edit, argsText: e.target.value })} style={{ fontFamily: "var(--mono)", resize: "vertical" }} />
             <div className="row" style={{ gap: 8, marginTop: 8 }}>

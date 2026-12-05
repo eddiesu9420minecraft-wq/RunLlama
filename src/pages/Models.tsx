@@ -70,9 +70,9 @@ export default function Models() {
       <div className="page-inner">
         <div className="page-head">
           <h1>{t("models_title")}</h1>
-          <input className="input" style={{ width: 200 }} placeholder={t("models_filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
-          <button className="btn" disabled={busy} onClick={discover}><FolderSearch size={15} />{t("models_discover")}</button>
-          <button className="btn" disabled={busy} onClick={scan}><RefreshCw size={15} />{t("models_scan")}</button>
+          <input className="input" style={{ width: 200 }} type="search" placeholder={t("models_filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <button className="btn icon" disabled={busy} title={t("models_discover")} onClick={discover}><FolderSearch size={15} /></button>
+          <button className="btn icon" disabled={busy} title={t("models_scan")} onClick={scan}><RefreshCw size={15} /></button>
           <button className="btn primary" disabled={busy} onClick={importFile}><Import size={15} />{t("models_import")}</button>
         </div>
 
@@ -140,13 +140,11 @@ export default function Models() {
                           {phase === "loading" && <span className="badge accent"><span className="dot loading" />{t("status_loading")} · {elapsed}</span>}
                           {phase === "unloading" && <span className="badge">{t("status_unloading")}</span>}
                           {phase === "failed" && <button className="badge err" title={model.failure?.message} onClick={reopenFailure}>{t("status_failed")} · {t("load_view_error")}</button>}
-                          {phase === "idle" && <span className="badge faint">{t("status_idle")}</span>}
                           {m.mmproj_path && <span className="badge accent" title={m.mmproj_path}>{t("models_vision")}</span>}
                           {(m.expert_count ?? 0) > 1 && <span className="badge">{t("models_moe")}</span>}
                         </div>
-                        <div className="faint small ellipsis selectable" title={m.path}>
-                          {dirName(m.path)}{m.license ? ` · ${t("models_license")}: ${m.license}` : ""}
-                        </div>
+                        <div className="faint small ellipsis selectable" title={m.license ? `${m.path}
+${t("models_license")}: ${m.license}` : m.path}>{dirName(m.path)}</div>
                       </td>
                       <td>{m.arch ?? "—"}{m.size_label ? <span className="faint"> · {m.size_label}</span> : null}</td>
                       <td>{m.quant ?? "—"}</td>
@@ -155,7 +153,7 @@ export default function Models() {
                       <td className="num">
                         {m.measured_tps != null
                           ? <span title={t("measured")}>{m.measured_tps.toFixed(1)} tok/s</span>
-                          : <button className="btn ghost sm faint" title={t("nav_bench")} onClick={() => setPage("bench")}>{t("models_not_benchmarked")}</button>}
+                          : <button className="btn ghost sm faint" title={t("models_not_benchmarked")} onClick={() => setPage("bench")}>—</button>}
                       </td>
                       <td>
                         <div className="cell-actions">

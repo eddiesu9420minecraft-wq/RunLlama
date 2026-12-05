@@ -5,6 +5,7 @@ import { api, errText, type AppInfo, type Discovery, type LlamaProbe } from "../
 import { LANGS } from "../lib/i18n";
 import { useStore, type Theme } from "../lib/store";
 import StorageSection from "../components/StorageSection";
+import { Fold, InfoTip } from "../components/ui";
 
 /** Components RunLlama links against or drives. Full texts: THIRD_PARTY_LICENSES.md. */
 const THIRD_PARTY: [string, string][] = [
@@ -21,7 +22,7 @@ const THIRD_PARTY: [string, string][] = [
 ];
 
 export default function Settings() {
-  const { t, lang, setLang, theme, setTheme, toast, refreshModels } = useStore();
+  const { t, lang, setLang, theme, setTheme, toast, refreshModels, showPlanned, setShowPlanned } = useStore();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [disc, setDisc] = useState<Discovery | null>(null);
   const [dirs, setDirs] = useState<string[]>([]);
@@ -105,8 +106,8 @@ export default function Settings() {
         </div>
 
         <div className="row" style={{ marginTop: 28, marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }} className="grow">{t("set_engine")}</h2>
-          <button className="btn sm" disabled={busy} onClick={() => void rediscover()}><RefreshCw size={13} />{t("models_discover")}</button>
+          <h2 style={{ margin: 0 }} className="grow">{t("set_engine")} <InfoTip text={t("set_engine_hint") + (!hasVulkan && disc ? " " + t("set_engine_vulkan_note") : "")} /></h2>
+          <button className="btn sm icon" disabled={busy} title={t("models_discover")} onClick={() => void rediscover()}><RefreshCw size={13} /></button>
           <button className="btn sm" onClick={() => void pickExe()}>{t("set_engine_pick")}</button>
         </div>
         <div className="panel list">
@@ -124,20 +125,21 @@ export default function Settings() {
             </div>
           ))}
           {probe && (
-            <div className="list-row" style={{ alignItems: "flex-start" }}>
+            <div className="list-row" style={{ display: "block", padding: "0 16px" }}>
+              <Fold title={`${t("chat_details")} · ${probe.version.split(" ")[0] ?? ""}`}>
               <dl className="kv grow">
                 <dt>{t("set_engine_version")}</dt><dd className="selectable">{probe.version}</dd>
                 {probe.devices.map((d) => (
                   <Fragment key={d.id}><dt>{d.id}</dt><dd>{d.name} · {d.total_mib} MiB ({d.free_mib} MiB free)</dd></Fragment>
                 ))}
               </dl>
+              </Fold>
             </div>
           )}
         </div>
-        <div className="faint small" style={{ marginTop: 8 }}>{t("set_engine_hint")}{!hasVulkan && disc ? " " + t("set_engine_vulkan_note") : ""}</div>
 
         <div className="row" style={{ marginTop: 28, marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }} className="grow">{t("set_dirs")}</h2>
+          <h2 style={{ margin: 0 }} className="grow">{t("set_dirs")} <InfoTip text={t("set_dirs_hint")} /></h2>
           <button className="btn sm" onClick={() => void addDir()}><FolderPlus size={13} />{t("set_dirs_add")}</button>
         </div>
         <div className="panel list">
@@ -149,29 +151,25 @@ export default function Settings() {
             </div>
           ))}
         </div>
-        <div className="faint small" style={{ marginTop: 8 }}>{t("set_dirs_hint")}</div>
 
         <StorageSection />
 
-        <h2>{t("set_privacy")}</h2>
-        <div className="panel panel-pad">
-          <div>{t("set_privacy_body")}</div>
-          <dl className="kv" style={{ marginTop: 10 }}>
-            <dt>{t("set_data_dir")}</dt><dd className="mono selectable">{info?.data_dir}</dd>
-          </dl>
+        <h2>{t("set_privacy")} <InfoTip text={t("set_privacy_body")} /></h2>
+        <div className="panel list">
+          <div className="list-row"><span className="grow">{t("set_data_dir")}</span><span className="mono selectable ellipsis faint" style={{ maxWidth: "60%" }} title={info?.data_dir}>{info?.data_dir}</span></div>
+          <label className="list-row"><span className="grow">{t("set_show_planned")}</span><input type="checkbox" className="switch" checked={showPlanned} onChange={(e) => setShowPlanned(e.target.checked)} /></label>
         </div>
 
         <h2>{t("set_about")}</h2>
         <div className="panel panel-pad">
           <dl className="kv">
-            <dt>RunLlama — by Pikara</dt><dd>{t("set_version")} {info?.version} · {info?.os}/{info?.arch}</dd>
+            <dt>RunLlama — by Pikara</dt><dd>{info?.version} · {t("set_license_pending")}</dd>
           </dl>
-          <div className="muted" style={{ marginTop: 6 }}>{t("tagline")}</div>
-          <div className="note" style={{ marginTop: 10 }}>{t("set_license_pending")}</div>
-          <h2 style={{ marginTop: 18 }}>{t("set_third_party")}</h2>
-          <dl className="kv small">
-            {THIRD_PARTY.map(([n, l]) => (<Fragment key={n}><dt>{n}</dt><dd>{l}</dd></Fragment>))}
-          </dl>
+          <Fold title={t("set_third_party")}>
+            <dl className="kv small">
+              {THIRD_PARTY.map(([n, l]) => (<Fragment key={n}><dt>{n}</dt><dd>{l}</dd></Fragment>))}
+            </dl>
+          </Fold>
         </div>
       </div>
     </div>

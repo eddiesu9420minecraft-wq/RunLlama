@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Bot, FileText, Paperclip, Play, Square, Wrench, X } from "lucide-react";
 import { api, errText, type AgentOutput, type AgentStep } from "../lib/api";
 import { useStore } from "../lib/store";
+import { InfoTip } from "../components/ui";
 import Markdown from "../components/Markdown";
 
 interface Doc { id: string; name: string; mime: string }
@@ -102,11 +103,10 @@ export default function Agent() {
   return (
     <div className="page">
       <div className="page-inner">
-        <div className="page-head"><h1>{t("nav_agent")}</h1><span className="badge faint">alpha</span></div>
-        <div className="faint small" style={{ marginBottom: 12 }}>{t("ag_intro")}</div>
+        <div className="page-head"><h1 style={{ flex: "none" }}>{t("nav_agent")}</h1><InfoTip text={t("ag_intro")} /></div>
         {!server && (
           <div className="note warn" style={{ marginBottom: 12 }}>
-            {t("ag_need_model")} <button className="btn sm" onClick={() => setPage("models")}>{t("nav_models")}</button>
+            {t("no_model_loaded")} <InfoTip text={t("ag_need_model")} /> <button className="btn sm" onClick={() => setPage("models")}>{t("nav_models")}</button>
           </div>
         )}
         <div className="panel panel-pad" style={{ marginBottom: 16 }}>
@@ -140,7 +140,7 @@ export default function Agent() {
         {runs.map((r, i) => (
           <div key={runs.length - i} className="panel panel-pad agent-run" style={{ marginBottom: 12 }}>
             <div className="row" style={{ gap: 8, marginBottom: 8 }}><Bot size={15} /><b className="selectable">{r.task}</b></div>
-            {r.docs.length > 0 && <div className="faint small" style={{ marginBottom: 6 }}>📎 {r.docs.map((d) => d.name).join(", ")}</div>}
+            {r.docs.length > 0 && <div className="faint small row" style={{ marginBottom: 6, gap: 4 }}><Paperclip size={12} />{r.docs.map((d) => d.name).join(", ")}</div>}
             {r.steps.map((s, k) => <StepView key={k} s={s} />)}
             {i === 0 && running && <div className="row muted small" style={{ marginTop: 6 }}><span className="dot loading" />…</div>}
             {r.error && <div className="note err small" style={{ marginTop: 8 }}>{r.error}</div>}

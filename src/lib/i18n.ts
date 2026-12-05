@@ -7,6 +7,12 @@ export const LANGS: { id: Lang; label: string }[] = [
 ];
 
 const T = {
+  nav_collapse: ["收合側邊欄", "收起侧边栏", "Collapse sidebar"],
+  nav_expand: ["展開側邊欄", "展开侧边栏", "Expand sidebar"],
+  sb_last_speed: ["上一則回覆的生成速度（實測）", "上一条回复的生成速度（实测）", "Generation speed of the last reply (measured)"],
+  set_show_planned: ["顯示尚未推出的功能", "显示尚未推出的功能", "Show features that are not available yet"],
+  chat_details: ["詳細資訊", "详细信息", "Details"],
+  models_empty_short: ["尚未找到模型", "尚未找到模型", "No models yet"],
   tagline: ["你的硬體，你的 AI，你的自由。", "你的硬件，你的 AI，你的自由。", "Your hardware. Your AI. Your freedom."],
   // navigation
   nav_home: ["首頁", "首页", "Home"],

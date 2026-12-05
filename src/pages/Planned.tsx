@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Clock } from "lucide-react";
 import { api, type Discovery } from "../lib/api";
 import type { TKey } from "../lib/i18n";
 import { useStore, type Page } from "../lib/store";
@@ -32,11 +33,14 @@ export default function Planned({ page }: { page: Page }) {
           <h1>{t(info.title)}</h1>
           <span className="badge">{t("planned")} · {info.version}</span>
         </div>
-        <div className="panel panel-pad">
-          <b>{t("pl_title")}</b>
-          <div className="muted" style={{ marginTop: 6 }}>{t("pl_body", { v: info.version })}</div>
-          <h2 style={{ marginTop: 18 }}>{t("pl_scope")}</h2>
-          <div>{t(info.scope)}</div>
+        <div className="panel">
+          <div className="empty" style={{ height: 220 }}>
+            <div>
+              <div className="empty-icon"><Clock size={22} /></div>
+              <h3>{t("pl_title")}</h3>
+              <div className="muted" style={{ maxWidth: 460 }}>{t(info.scope)}</div>
+            </div>
+          </div>
         </div>
         {showComfy && disc && (
           <div className="note" style={{ marginTop: 14 }}>
