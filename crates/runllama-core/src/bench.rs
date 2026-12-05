@@ -157,6 +157,58 @@ impl Acc {
     }
 }
 
+/// Samples hardware counters for one llama-server process on its own thread
+/// (counter reads are blocking calls) until [`HwSampler::finish`].
+pub struct HwSampler {
+    stop: Arc<AtomicBool>,
+    acc: Arc<Mutex<Acc>>,
+    base: Arc<Mutex<(String, u64)>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HwSampler {
+    pub fn start(pid: u32) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let acc = Arc::new(Mutex::new(Acc::default()));
+        let base = Arc::new(Mutex::new((String::new(), 0u64)));
+        let handle = {
+            let (stop, acc, base) = (stop.clone(), acc.clone(), base.clone());
+            std::thread::spawn(move || {
+                let mut mon = Monitor::new();
+                std::thread::sleep(Duration::from_millis(200));
+                while !stop.load(Ordering::Relaxed) {
+                    let snap = mon.snapshot(Some(pid));
+                    {
+                        let mut b = base.lock().unwrap();
+                        b.0 = snap.cpu_name.clone();
+                        b.1 = snap.ram_total;
+                    }
+                    acc.lock().unwrap().add(&snap);
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+            })
+        };
+        Self { stop, acc, base, handle: Some(handle) }
+    }
+
+    /// Stops sampling: (usage, CPU name, RAM total).
+    pub fn finish(mut self) -> (HardwareUsage, String, u64) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        let usage = std::mem::take(&mut *self.acc.lock().unwrap()).finish();
+        let (cpu, ram) = self.base.lock().unwrap().clone();
+        (usage, cpu, ram)
+    }
+}
+
+impl Drop for HwSampler {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 fn avg(v: &[f64]) -> Option<f64> {
     (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
@@ -188,28 +240,7 @@ pub async fn run(
     mut progress: impl FnMut(u32, u32, &ChatStats),
 ) -> Result<BenchResult> {
     let started_at = crate::db::now();
-    let stop = Arc::new(AtomicBool::new(false));
-    let acc = Arc::new(Mutex::new(Acc::default()));
-    let base = Arc::new(Mutex::new((String::new(), 0u64)));
-
-    // Hardware sampler on its own thread (counter reads are blocking calls).
-    let sampler = {
-        let (stop, acc, base, pid) = (stop.clone(), acc.clone(), base.clone(), server.pid);
-        std::thread::spawn(move || {
-            let mut mon = Monitor::new();
-            std::thread::sleep(Duration::from_millis(200));
-            while !stop.load(Ordering::Relaxed) {
-                let snap = mon.snapshot(Some(pid));
-                {
-                    let mut b = base.lock().unwrap();
-                    b.0 = snap.cpu_name.clone();
-                    b.1 = snap.ram_total;
-                }
-                acc.lock().unwrap().add(&snap);
-                std::thread::sleep(Duration::from_millis(400));
-            }
-        })
-    };
+    let sampler = HwSampler::start(server.pid);
 
     let sampling = Sampling {
         temperature: 0.7,
@@ -251,15 +282,12 @@ pub async fn run(
         }
     }
 
-    stop.store(true, Ordering::Relaxed);
-    let _ = sampler.join();
+    let (hardware, cpu_name, ram_total) = sampler.finish();
     if let Some(e) = error {
         return Err(e);
     }
-    let hardware = std::mem::take(&mut *acc.lock().unwrap()).finish();
-    let (cpu_name, ram_total) = base.lock().unwrap().clone();
 
-    Ok(BenchResult {
+    let r = BenchResult {
         runllama_version: crate::VERSION.to_string(),
         started_at,
         model_path: server.model_path.clone(),
@@ -274,7 +302,10 @@ pub async fn run(
         hardware,
         cpu_name,
         ram_total,
-    })
+    };
+    // Every measured run is also kept as a file in ssd://benchmarks/.
+    let _ = crate::autotune::save_to_storage("benchmark", &r);
+    Ok(r)
 }
 
 fn csv_cell(v: impl ToString) -> String {

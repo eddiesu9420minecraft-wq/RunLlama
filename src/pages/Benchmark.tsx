@@ -4,6 +4,8 @@ import { Download, Play, Square, Trash2 } from "lucide-react";
 import { api, errText, type BenchConfig, type BenchProgress, type BenchmarkRow } from "../lib/api";
 import { bytes, dateTime, int, ms, num } from "../lib/format";
 import { useStore } from "../lib/store";
+import { Fold, InfoTip } from "../components/ui";
+import AutoTune from "../components/AutoTune";
 
 const DEFAULT_PROMPT = "Write a detailed, well-structured explanation of how a transformer language model generates text, covering tokenization, embeddings, attention, the feed-forward layers and sampling. Use several paragraphs.";
 
@@ -31,11 +33,16 @@ function Result({ row }: { row: BenchmarkRow }) {
         <span className="badge ok">{t("measured")}</span>
         <span className="faint small">{dateTime(row.created_at, lang)}</span>
       </div>
+      <div className="bench-hero">
+        <div><div className="mon-val">{f(s.gen_tps_avg, 2)}</div><div className="faint small">{t("bench_gen_speed")} · tok/s</div></div>
+        <div><div className="mon-val">{f(s.prompt_tps_avg, 1)}</div><div className="faint small">{t("bench_prompt_speed")} · tok/s</div></div>
+        <div><div className="mon-val">{ms(s.ttft_ms_avg)}</div><div className="faint small">{t("bench_ttft")}</div></div>
+        <div><div className="mon-val">{bytes(h.proc_vram_dedicated_peak, 1)}</div><div className="faint small">{t("bench_vram")}</div></div>
+      </div>
+      <Fold title={t("chat_details")}>
       <div className="split" style={{ gap: 28 }}>
         <dl className="kv">
-          <dt>{t("bench_gen_speed")}</dt><dd><b>{f(s.gen_tps_avg, 2, "tok/s")}</b> <span className="faint">({f(s.gen_tps_min)}–{f(s.gen_tps_max)})</span></dd>
-          <dt>{t("bench_prompt_speed")}</dt><dd>{f(s.prompt_tps_avg, 1, "tok/s")}</dd>
-          <dt>{t("bench_ttft")}</dt><dd>{ms(s.ttft_ms_avg)}</dd>
+          <dt>{t("bench_gen_speed")}</dt><dd>{f(s.gen_tps_avg, 2, "tok/s")} <span className="faint">({f(s.gen_tps_min)}–{f(s.gen_tps_max)})</span></dd>
           <dt>{t("bench_tokens")}</dt><dd>{int(s.gen_tokens_total)}</dd>
           <dt>{t("bench_infer_time")}</dt><dd>{ms(s.total_ms)}</dd>
           <dt>{t("bench_load_time")}</dt><dd>{ms(r.load_ms)}</dd>
@@ -61,7 +68,8 @@ function Result({ row }: { row: BenchmarkRow }) {
           ))}
         </tbody>
       </table>
-      <div className="row" style={{ marginTop: 12 }}>
+      </Fold>
+      <div className="row" style={{ marginTop: 4 }}>
         <button className="btn sm" onClick={() => void exportAs("json")}><Download size={13} />{t("bench_export_json")}</button>
         <button className="btn sm" onClick={() => void exportAs("csv")}><Download size={13} />{t("bench_export_csv")}</button>
         <button className="btn sm" onClick={() => void exportAs("log")}><Download size={13} />{t("bench_export_log")}</button>
@@ -101,8 +109,7 @@ export default function Benchmark() {
   return (
     <div className="page">
       <div className="page-inner">
-        <div className="page-head"><h1>{t("bench_title")}</h1></div>
-        <div className="muted" style={{ marginBottom: 16, maxWidth: 720 }}>{t("bench_intro")}</div>
+        <div className="page-head"><h1>{t("bench_title")}</h1><InfoTip text={t("bench_intro")} /></div>
 
         <div className="panel panel-pad">
           {!server ? (
@@ -123,10 +130,9 @@ export default function Benchmark() {
                   <input className="input" type="number" min={1} max={8192} value={cfg.max_tokens} disabled={running} onChange={(e) => setCfg({ ...cfg, max_tokens: Math.max(1, Math.min(8192, Number(e.target.value) || 1)) })} /></div>
                 <label className="check" style={{ alignSelf: "end" }}><input type="checkbox" checked={cfg.warmup} disabled={running} onChange={(e) => setCfg({ ...cfg, warmup: e.target.checked })} />{t("bench_warmup")}</label>
               </div>
-              <div className="field" style={{ marginBottom: 12 }}>
-                <label>{t("bench_prompt")}</label>
+              <Fold title={t("bench_prompt")}>
                 <textarea className="textarea" rows={2} value={cfg.prompt} disabled={running} onChange={(e) => setCfg({ ...cfg, prompt: e.target.value })} />
-              </div>
+              </Fold>
               <div className="row">
                 {running
                   ? <button className="btn" onClick={() => void api.benchCancel()}><Square size={13} />{t("cancel")}</button>
@@ -139,6 +145,8 @@ export default function Benchmark() {
             </>
           )}
         </div>
+
+        <AutoTune />
 
         <h2>{t("bench_history")}</h2>
         {history.length === 0 ? <div className="panel panel-pad muted">{t("bench_none")}</div> : (

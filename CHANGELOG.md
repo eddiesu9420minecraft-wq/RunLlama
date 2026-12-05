@@ -1,7 +1,59 @@
 # Changelog
 
 All notable changes to RunLlama are recorded here. Dates are ISO 8601.
-Nothing in this file has been released; `v0.1.0-alpha` is a development build.
+`v0.2.0-alpha` is the first public Pre-release. `v0.1.0-alpha` was a development stage and was never released.
+中文版更新日誌：[docs/RELEASE_NOTES_v0.2.0-alpha.md](docs/RELEASE_NOTES_v0.2.0-alpha.md)。
+
+## [0.2.0-alpha] — 2026-12-05 (Pre-release)
+
+First public Pre-release, for Windows x64: an installer and a portable zip, both built by GitHub Actions, with `SHA256SUMS.txt`. Every item below was tested on the development machine (RTX 4050 Laptop 6 GB, Ryzen 7 7445HS, 32 GB, Windows 11) unless it says otherwise. Details and measurements are in `NIGHTLY_PROGRESS.md` and the documents under `docs/`.
+
+### Added — release
+- **Portable build**: `RunLlama_<version>_x64-portable.zip`. An empty `portable` file next to the program keeps all data in a `data` folder beside it. An installed copy (one with `uninstall.exe`) is never treated as portable.
+- **Release workflow** (`.github/workflows/release.yml`): builds the NSIS installer, the portable zip and `SHA256SUMS.txt` on Windows, refuses to ship `.gguf`, `.db`, `.env` or `.key` files, and attaches everything to a draft Pre-release.
+- **Installation guide** with system requirements, in Chinese and English: `docs/INSTALL.md`.
+
+### Changed — Project 40 (AutoTune)
+- **AutoTune** now tries threads = physical cores + 2 and a "more-on-gpu" setting (512 MiB VRAM margin, micro-batch 256), then measures the two best changes together; 400 tokens × 3 runs per setting. Qwen3.6-35B-A3B Q2_K_XL, same-session interleaved runs: CLI 26.67 → 29.99 tok/s, GUI 24.98 → 28.40 tok/s. 30 / 35 / 40 tok/s were not reached; the analysis is in `docs/PERF_PROJECT40.md`.
+- AutoTune and benchmark results are also written to `ssd://benchmarks/`.
+- CLI: `runllama autotune <model>`; `--ubatch` and `--vram-margin` launch options.
+
+### Changed — user interface
+- Apple-style redesign: the sidebar switches between icons only and expanded, with tooltips; a status bar shows the model state, last reply speed, context use, GPU layers, VRAM and RAM.
+- About 61% less text in the UI: page introductions and hints moved into info tips; advanced launch options and technical details are in folded sections. Warnings about deleting files, LAN access, MCP permissions and memory stay visible.
+- Lucide icons only, no emoji. Image, video and voice pages (not built yet) are hidden unless "Show features that are not out yet" is on.
+- Chat redraws a streaming reply at most every 100 ms. With Qwen3-4B, WebView2 CPU while streaming fell from 49.9% to 14.6% of one core.
+- Details: `docs/UI_REDESIGN_2026-12-05.md`.
+
+### Fixed
+- Generation slowdown on large models with a vision projector: the projector is no longer always placed on the GPU. In "auto" it is loaded only when it fits, otherwise when an image is sent (70e8114). Qwen3.6-35B-A3B Q2_K_XL: 22.0 → 25.1 tok/s in the GUI while a video was playing; a quieter rerun with the CLI benchmark (ctx 16384, 400 tokens × 3) gave 27.43 / 28.11 / 28.14, average **27.89 tok/s**. See `docs/PERF_REGRESSION_2026-12-04.md`.
+- AutoTune and chat: a request sent on a kept-alive connection that llama-server had just closed failed with "error sending request". It is now retried once when it failed before reaching the server, and idle connections are dropped after 4 s.
+- Reloading the page during a generation now stops it in llama-server. A reload made the IPC layer send the running `chat_send` a second time, and only the copy was cancelled; every running chat and agent request is now tracked and stopped when the page starts loading. Tested with Qwen3-4B on the CPU: the next request answered in 0.53 s instead of waiting 16–44 s.
+
+### Added
+- **Explore and Downloads** (5b8dcf7): Hugging Face search, repository details, per-file fit estimate, downloads with pause/resume (survives restarts), SHA-256 check, 1–6 parallel downloads, speed limit, free-space check, no duplicates, token stored in the Windows Credential Manager.
+- **Several models at once** (d770694): up to 3 extra models next to the main one, each its own llama-server on 127.0.0.1 with a random port and key; refused when the memory budget does not fit; chat can talk to any loaded model.
+- **Vision projector on demand** (70e8114, dd5facf): added when an image is sent (8.7 s on the 35B model), removed again from the chat bar. `docs/VISION_MODES.md`.
+- **`ssd://` storage root** (e52994e): one folder for the database, models, downloads and attachments; can be moved (same drive: rename; other drive: copy, verify, then remove); refuses the program folder, system folders, drive roots, links and non-empty folders.
+- **Clean-up of older versions** (924f93f): files an earlier RunLlama left in its program folder are listed in Settings and removed only after you confirm; development and portable copies are never scanned.
+- **AutoTune** (a6652a5): tries launch settings that do not change the output (flash attention, micro-batch, threads), loads each for real and measures generation, prompt, TTFT, load time, disk read, VRAM, RAM and CPU/GPU use; "apply and load" for the one you pick. File Engine token and line counts are now 64-bit.
+- **Long documents in chat** (af847da): attachments that do not fit in about half the context are indexed and only the parts matching the question are sent, each labelled with file, page and lines; the reply shows how much was sent. Short attachments are still sent whole, now marked as untrusted data.
+- **Agent** (d1f21c1): tool-calling with local read-only tools: calculate, current time, search and read attached documents.
+- **MCP client** (d1f21c1): stdio servers you add; started directly, never through a shell; batch files and scripts refused; each tool must be allowed; processes end with the app.
+- **Experimental Rust inference engine** (b2452ae): `runllama engine`, CPU, llama architecture, 11 weight types, SentencePiece tokenizer. Against llama.cpp on stories15M it gives the same top-1 token in 285–286 of 288 teacher-forced steps, a smaller difference than between llama.cpp's own CPU and GPU runs. It is 3.5–4× slower. `docs/RUST_ENGINE.md`.
+
+### Changed
+- Version 0.2.0-alpha. `runllama pull` now points to Explore / Downloads in the desktop app.
+- The sidebar no longer marks Explore, Downloads, Agent and MCP as planned.
+
+### Not done in this version
+- Image, video and voice generation (need extra runtimes and model downloads). Design for optional backends: `docs/CREATIVE_BACKENDS.md`.
+- MCP over HTTP/SSE, MCP resources and prompts, asking before every MCP call (an allow-list is used instead).
+- Rust engine: other architectures, BPE tokenizers, GPU, mmap, batched prompts.
+
+### Known issues
+- A reload can make the IPC layer send a command that is still running a second time. Chat and agent requests are stopped; other long commands (for example loading a model) are not guarded yet.
+- `llama-fit-params` estimates a larger compute buffer than llama-server uses, so "auto" may defer the vision projector for small models that would fit.
 
 ## [0.1.0-alpha] — 2026-12-04 (unreleased)
 

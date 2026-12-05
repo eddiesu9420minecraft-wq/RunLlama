@@ -1,14 +1,18 @@
 //! Tauri command layer. Thin wrappers over runllama-core: no model, process
 //! or hardware logic lives here.
 
+mod agent_cmds;
+
 use runllama_core::backends::{self, Discovery, LlamaProbe};
 use runllama_core::bench::{self, BenchConfig, BenchResult};
 use runllama_core::chat::{self, ChatEvent, ChatStats, Sampling};
 use runllama_core::db::{BenchmarkRow, Conversation, Db, Message, ModelRow};
 use runllama_core::hardware::{Monitor, Snapshot};
+use runllama_core::hub;
+use runllama_core::pool::{self, ModelPool};
 use runllama_core::models::{self, ScanReport};
 use runllama_core::server::{self, LaunchFailure, LaunchParams, LoadOptions, ModelManager, ModelState, ServerInfo};
-use runllama_core::{advisor, attach, paths, runtime};
+use runllama_core::{advisor, attach, paths, runtime, storage};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -19,13 +23,26 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use tokio::sync::Notify;
 
 struct AppState {
-    db: Db,
+    db: Arc<Db>,
+    /// Hugging Face downloads (queue, progress, resume).
+    hub: hub::Downloader,
+    /// For huggingface.co (system proxy honoured; the model runtime's client is loopback-only).
+    web: reqwest::Client,
     /// The only owner of the llama-server process; every page reads its state.
     server: ModelManager,
+    /// Extra models loaded next to the main one (own processes and ports).
+    pool: ModelPool,
     /// Created on first use (NVML and PDH setup), off the startup path.
     monitor: Mutex<Option<Monitor>>,
-    chat_cancel: Mutex<Option<Arc<Notify>>>,
+    chat_cancel: Cancels,
     bench_cancel: Mutex<Option<Arc<Notify>>>,
+    tune_cancel: Mutex<Option<(Arc<Notify>, Arc<std::sync::atomic::AtomicBool>)>>,
+    agent_cancel: Cancels,
+    /// MCP servers the user added, started on first use.
+    mcp: agent_cmds::McpClients,
+    /// Last vision placement decided by llama.cpp's fit, keyed by the settings
+    /// that affect it, so the command preview can show what a load will run.
+    vision_cache: Mutex<std::collections::HashMap<String, String>>,
 }
 
 type R<T> = Result<T, String>;
@@ -56,6 +73,63 @@ struct AppInfo {
     data_dir: String,
     os: String,
     arch: String,
+}
+
+#[derive(Serialize)]
+struct StorageInfo {
+    #[serde(flatten)]
+    usage: storage::Usage,
+    /// `RUNLLAMA_DATA_DIR` is set: the root is fixed and cannot be moved here.
+    overridden: bool,
+}
+
+fn storage_info_now() -> StorageInfo {
+    StorageInfo {
+        usage: storage::usage(&paths::storage_base(), &paths::data_dir()),
+        overridden: std::env::var_os("RUNLLAMA_DATA_DIR").is_some(),
+    }
+}
+
+#[tauri::command(async)]
+fn storage_info() -> StorageInfo {
+    storage_info_now()
+}
+
+/// Records a move of the storage root; it runs at the next start.
+#[tauri::command(async)]
+fn storage_move(new_root: String) -> R<StorageInfo> {
+    if std::env::var_os("RUNLLAMA_DATA_DIR").is_some() {
+        return Err("storage_overridden".into());
+    }
+    storage::request_move(&paths::storage_base(), &paths::data_dir(), Path::new(&new_root)).map_err(e)?;
+    Ok(storage_info_now())
+}
+
+#[tauri::command(async)]
+fn storage_cancel_move() -> R<StorageInfo> {
+    storage::cancel_move(&paths::storage_base()).map_err(e)?;
+    Ok(storage_info_now())
+}
+
+/// Old program files an update left in the install folder (installed copies only).
+#[tauri::command(async)]
+fn cleanup_scan() -> Vec<runllama_core::cleanup::Residue> {
+    use runllama_core::cleanup;
+    cleanup::current_install().map(|(dir, exe)| cleanup::find_residue(&dir, &exe)).unwrap_or_default()
+}
+
+/// Removes files the user confirmed; each must still be in a fresh scan.
+#[tauri::command(async)]
+fn cleanup_remove(paths: Vec<String>) -> R<runllama_core::cleanup::CleanupReport> {
+    use runllama_core::cleanup;
+    let (dir, exe) = cleanup::current_install().ok_or("cannot find the program folder")?;
+    Ok(cleanup::remove_residue(&dir, &exe, &paths))
+}
+
+/// Restarts RunLlama (used to apply a storage move). Models are unloaded on exit.
+#[tauri::command]
+fn app_restart(app: tauri::AppHandle) {
+    app.restart();
 }
 
 #[tauri::command]
@@ -177,35 +251,66 @@ fn model_delete(state: State<'_, AppState>, path: String, delete_file: bool) -> 
     if state.server.info().map(|i| i.model_path == path).unwrap_or(false) {
         state.server.stop();
     }
+    state.pool.stop(&path);
     models::delete(&state.db, &path, delete_file).map_err(e)
+}
+
+fn memory_for_load(state: &AppState) -> (u64, u64, u64) {
+    let running_pid = state.server.info().map(|i| i.pid);
+    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(running_pid);
+    advisor::memory_for_load(&snap)
+}
+
+fn file_len(p: Option<&String>) -> u64 {
+    p.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
 }
 
 #[tauri::command(async)]
 fn advise(state: State<'_, AppState>, model_path: String, ctx: u32, kv_type: String) -> R<advisor::Advice> {
     let all = models::list(&state.db).map_err(e)?;
     let model = all.iter().find(|m| m.path == model_path).ok_or("unknown model")?;
-    let mmproj = model
-        .mmproj_path
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let running_pid = state.server.info().map(|i| i.pid);
-    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(running_pid);
-    let (mut free, total) = snap
-        .primary_gpu()
-        .map(|g| match (g.driver_total, g.driver_used) {
-            // Prefer the driver's own accounting: it is what llama.cpp will see.
-            (Some(total), Some(used)) => (total.saturating_sub(used), total),
-            _ => (g.dedicated_total.saturating_sub(g.dedicated_used.unwrap_or(0)), g.dedicated_total),
-        })
-        .unwrap_or((0, 0));
-    // Memory held by the currently loaded model is released before the next load.
-    if let Some(p) = &snap.process {
-        free = (free + p.gpu_dedicated.unwrap_or(0)).min(total);
-    }
-    let ram = snap.ram_available + snap.process.as_ref().map(|p| p.rss).unwrap_or(0);
+    let mmproj = file_len(model.mmproj_path.as_ref());
+    let (free, total, ram) = memory_for_load(&state);
     Ok(advisor::advise(model, mmproj, ctx, &kv_type, free, total, ram))
+}
+
+fn vision_key(p: &LaunchParams) -> String {
+    let mut k = p.clone();
+    k.vision = String::new();
+    k.api_key = None;
+    k.port = 0;
+    k.host = String::new();
+    k.extra_args = String::new();
+    serde_json::to_string(&k).unwrap_or_default()
+}
+
+/// Turns `vision = auto` into `gpu` or `defer`. `exact`: ask llama.cpp's own
+/// fit (two dry runs of `llama-fit-params`, a few seconds); otherwise reuse
+/// the last answer for the same settings, or estimate.
+fn resolve_vision(state: &AppState, mut p: LaunchParams, exe: Option<&Path>, exact: bool) -> LaunchParams {
+    if p.vision != "auto" {
+        return p;
+    }
+    if p.mmproj_path.is_none() || p.device == "cpu" {
+        p.vision = "gpu".into();
+        return p;
+    }
+    let key = vision_key(&p);
+    if exact {
+        if let Some(costs) = exe.and_then(|x| server::mmproj_costs_offload(x, &p)) {
+            p.vision = if costs { "defer" } else { "gpu" }.into();
+            state.vision_cache.lock().unwrap().insert(key, p.vision.clone());
+            return p;
+        }
+    } else if let Some(v) = state.vision_cache.lock().unwrap().get(&key) {
+        p.vision = v.clone();
+        return p;
+    }
+    // Fallback: estimate from file sizes and free VRAM.
+    let (free, total, ram) = memory_for_load(state);
+    let model = models::list(&state.db).ok().and_then(|all| all.into_iter().find(|m| m.path == p.model_path));
+    advisor::resolve_vision(&mut p, model.as_ref(), free, total, ram);
+    p
 }
 
 #[tauri::command(async)]
@@ -244,6 +349,7 @@ fn profile_save(state: State<'_, AppState>, mut params: LaunchParams) -> R<()> {
 fn command_preview(state: State<'_, AppState>, params: LaunchParams) -> R<String> {
     let exe = runtime::server_exe(&state.db).map_err(e)?;
     let port = if params.port == 0 { 0 } else { params.port };
+    let params = resolve_vision(&state, params, Some(&exe), false);
     let args = params.build_args(port).map_err(e)?;
     let mut line = server::command_line(&exe, &args);
     if params.port == 0 {
@@ -270,8 +376,74 @@ async fn server_start(state: State<'_, AppState>, params: LaunchParams) -> Resul
     // open in the user's browser could talk to the local model, so the app
     // always sets one (visible on the API page).
     let opts = LoadOptions { timeout: Duration::from_secs(1800), auto_api_key: true };
+    let params = if params.vision == "auto" && params.mmproj_path.is_some() {
+        let exe2 = exe.clone();
+        let st = state.inner();
+        // A few seconds of llama-fit-params; keep it off the async runtime.
+        tokio::task::block_in_place(|| resolve_vision(st, params, Some(&exe2), true))
+    } else {
+        resolve_vision(&state, params, Some(&exe), false)
+    };
     state.server.request_load(&exe, params, opts)?;
     Ok(state.server.state())
+}
+
+// ---- extra models --------------------------------------------------------
+
+/// Memory a model would need with these settings, against what is free now.
+/// Free memory is read without adding back the main model: it stays loaded.
+fn pool_budget_for(state: &AppState, p: &LaunchParams) -> R<pool::Budget> {
+    let all = models::list(&state.db).map_err(e)?;
+    let model = all.iter().find(|m| m.path == p.model_path).ok_or("unknown model")?;
+    let mmproj = if p.vision == "defer" { 0 } else { file_len(p.mmproj_path.as_ref()) };
+    let snap = state.monitor.lock().unwrap().get_or_insert_with(Monitor::new).snapshot(None);
+    let (free, total, ram) = advisor::memory_for_load(&snap);
+    let a = advisor::advise(model, mmproj, p.ctx_size, &p.cache_type_k, free, total, ram);
+    let need = a.model_bytes + a.mmproj_bytes + a.kv_bytes + a.overhead_bytes;
+    Ok(pool::budget(need, free, ram))
+}
+
+#[tauri::command(async)]
+fn pool_budget(state: State<'_, AppState>, params: LaunchParams) -> R<pool::Budget> {
+    pool_budget_for(&state, &params)
+}
+
+/// Loads a model next to the main one. Refused while another load is running
+/// (free memory is not meaningful then) or when the estimate does not fit.
+#[tauri::command]
+async fn pool_load(state: State<'_, AppState>, mut params: LaunchParams) -> R<Vec<ModelState>> {
+    if state.server.state().phase == "loading" || state.pool.busy() {
+        return Err("busy_loading".into());
+    }
+    if state.server.info().map(|i| i.model_path == params.model_path).unwrap_or(false) {
+        return Err("already_main".into());
+    }
+    let exe = runtime::server_exe(&state.db).map_err(e)?;
+    // The on-demand projector reload only exists for the main model.
+    if params.vision == "auto" || params.vision == "defer" {
+        params.vision = "gpu".into();
+    }
+    // Always loopback and a fresh port for extras.
+    params.host = "127.0.0.1".into();
+    params.port = 0;
+    let b = pool_budget_for(&state, &params)?;
+    if !b.ok {
+        return Err(format!("memory_budget:{}:{}", b.need, b.available));
+    }
+    let opts = LoadOptions { timeout: Duration::from_secs(1800), auto_api_key: true };
+    state.pool.load(&exe, params, opts).map_err(|f| f.to_string())?;
+    Ok(state.pool.states())
+}
+
+#[tauri::command(async)]
+fn pool_stop(state: State<'_, AppState>, model_path: String) -> Vec<ModelState> {
+    state.pool.stop(&model_path);
+    state.pool.states()
+}
+
+#[tauri::command(async)]
+fn pool_list(state: State<'_, AppState>) -> Vec<ModelState> {
+    state.pool.states()
 }
 
 /// Cancels a load in progress or unloads the model; returns once the process is gone.
@@ -315,17 +487,25 @@ async fn chat_send(
     state: State<'_, AppState>,
     messages: Vec<Value>,
     sampling: Sampling,
+    model_path: Option<String>,
     on_event: Channel<ChatEvent>,
 ) -> R<ChatReply> {
-    let info = state.server.info().filter(|i| i.status == "ready").ok_or("no model is loaded")?;
+    // An extra model when the conversation uses one that is loaded next to
+    // the main model; otherwise the main model.
+    let mgr = model_path
+        .as_deref()
+        .and_then(|p| state.pool.get(p))
+        .filter(|m| m.state().phase == "ready")
+        .unwrap_or_else(|| state.server.clone());
+    let info = mgr.info().filter(|i| i.status == "ready").ok_or("no model is loaded")?;
     let cancel = Arc::new(Notify::new());
-    *state.chat_cancel.lock().unwrap() = Some(cancel.clone());
-    let key = state.server.api_key();
-    let res = chat::stream_chat(state.server.http(), &info.base_url, key.as_deref(), &messages, &sampling, cancel, |ev| {
+    let token = state.chat_cancel.add(cancel.clone());
+    let key = mgr.api_key();
+    let res = chat::stream_chat(mgr.http(), &info.base_url, key.as_deref(), &messages, &sampling, cancel, |ev| {
         let _ = on_event.send(ev);
     })
     .await;
-    *state.chat_cancel.lock().unwrap() = None;
+    state.chat_cancel.remove(token);
     let out = res.map_err(e)?;
     Ok(ChatReply {
         content: out.content,
@@ -337,9 +517,7 @@ async fn chat_send(
 
 #[tauri::command]
 fn chat_cancel(state: State<'_, AppState>) {
-    if let Some(c) = state.chat_cancel.lock().unwrap().as_ref() {
-        c.notify_one();
-    }
+    state.chat_cancel.cancel_all();
 }
 
 #[tauri::command]
@@ -439,6 +617,110 @@ async fn bench_run(state: State<'_, AppState>, config: BenchConfig, on_progress:
         .ok_or_else(|| "benchmark was not saved".to_string())
 }
 
+#[derive(Serialize, Clone)]
+struct TuneProgress {
+    done: usize,
+    total: usize,
+    trial: runllama_core::autotune::TuneTrial,
+}
+
+/// AutoTune: loads the model with each candidate setting in the main slot and
+/// measures it. The main model is unloaded first (the UI asks before calling);
+/// refused while extra models hold memory, since they would skew the numbers.
+#[tauri::command]
+async fn autotune_run(
+    state: State<'_, AppState>,
+    mut params: LaunchParams,
+    config: runllama_core::autotune::TuneConfig,
+    on_progress: Channel<TuneProgress>,
+) -> R<runllama_core::autotune::TuneResult> {
+    use runllama_core::autotune;
+    if !state.pool.states().is_empty() {
+        return Err("autotune_pool_busy".into());
+    }
+    if config.max_trials == 0 || config.max_trials > 8 || config.gen_runs == 0 || config.gen_runs > 5 || config.gen_tokens < 16 || config.gen_tokens > 1024 {
+        return Err("invalid autotune settings".into());
+    }
+    params.validate().map_err(e)?;
+    let exe = runtime::server_exe(&state.db).map_err(e)?;
+    state.server.stop();
+    if params.vision == "auto" && params.mmproj_path.is_some() {
+        let st = state.inner();
+        let exe2 = exe.clone();
+        params = tokio::task::block_in_place(|| resolve_vision(st, params, Some(&exe2), true));
+    }
+    params.api_key = None;
+    params.port = 0;
+    params.host = "127.0.0.1".into();
+    let cores = runllama_core::autotune::physical_cores();
+    let cancel = Arc::new(Notify::new());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *state.tune_cancel.lock().unwrap() = Some((cancel.clone(), stop.clone()));
+    let res = autotune::run(&state.server, &exe, params, config, cores, cancel, stop, |done, total, t| {
+        let _ = on_progress.send(TuneProgress { done, total, trial: t.clone() });
+    })
+    .await;
+    *state.tune_cancel.lock().unwrap() = None;
+    if let Ok(j) = serde_json::to_string(&res) {
+        let _ = state.db.set_setting("autotune_last", &j);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn autotune_cancel(state: State<'_, AppState>) {
+    if let Some((c, s)) = state.tune_cancel.lock().unwrap().as_ref() {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+        c.notify_one();
+    }
+}
+
+#[tauri::command(async)]
+fn autotune_last(state: State<'_, AppState>) -> Option<Value> {
+    state.db.get_setting("autotune_last").ok().flatten().and_then(|j| serde_json::from_str(&j).ok())
+}
+
+/// Cancel handles of the requests that are running now. A list, not a single
+/// slot: when the page reloads, the IPC layer can send a command that is still
+/// running a second time, and both copies must be stoppable.
+#[derive(Default)]
+pub struct Cancels {
+    next: std::sync::atomic::AtomicU64,
+    list: Mutex<Vec<(u64, Arc<Notify>)>>,
+}
+
+impl Cancels {
+    pub fn add(&self, n: Arc<Notify>) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.list.lock().unwrap().push((id, n));
+        id
+    }
+    pub fn remove(&self, id: u64) {
+        self.list.lock().unwrap().retain(|(i, _)| *i != id);
+    }
+    pub fn cancel_all(&self) {
+        for (_, n) in self.list.lock().unwrap().iter() {
+            n.notify_one();
+        }
+    }
+}
+
+/// Stops everything the page was waiting for. Called when the page starts
+/// loading again (a reload): the old page is gone, so nobody will read the
+/// result, and an unfinished generation would make the next request wait.
+/// Downloads are not stopped; they run in the background on purpose.
+fn cancel_page_work(state: &AppState) {
+    state.chat_cancel.cancel_all();
+    state.agent_cancel.cancel_all();
+    if let Some(c) = state.bench_cancel.lock().unwrap().as_ref() {
+        c.notify_one();
+    }
+    if let Some((c, s)) = state.tune_cancel.lock().unwrap().as_ref() {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+        c.notify_one();
+    }
+}
+
 #[tauri::command]
 fn bench_cancel(state: State<'_, AppState>) {
     if let Some(c) = state.bench_cancel.lock().unwrap().as_ref() {
@@ -460,6 +742,22 @@ fn bench_delete(state: State<'_, AppState>, id: i64) -> R<()> {
 struct AttachResult {
     loaded: Vec<attach::Stored>,
     refused: Vec<attach::Refused>,
+}
+
+/// Indexes a conversation's text attachments (cached by content hash) and
+/// returns what to send with the latest question: nothing extra when they fit
+/// in `budget` tokens, otherwise the matching parts with source labels.
+#[tauri::command(async)]
+async fn doc_context(state: State<'_, AppState>, docs: Vec<runllama_core::fileengine::ContextDoc>, query: String, budget: u64) -> R<runllama_core::fileengine::DocContext> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let reg = runllama_core::fileengine::ParserRegistry::default();
+        let dir = attach::store_dir();
+        db.fe_context(&reg, "app", &docs, |id| attach::original(&dir, id), &query, budget.clamp(256, 1 << 22))
+    })
+    .await
+    .map_err(e)?
+    .map_err(e)
 }
 
 /// Reads files picked or dropped in Chat into the attachment store. The
@@ -638,20 +936,171 @@ fn bench_export(state: State<'_, AppState>, id: i64, format: String, path: Strin
     std::fs::write(&path, text).map_err(e)
 }
 
+// ---- Hugging Face ----------------------------------------------------------
+
+const KEYRING_SERVICE: &str = "RunLlama";
+const KEYRING_HF: &str = "huggingface-token";
+
+/// The token lives in the OS credential store (Windows Credential Manager),
+/// never in the database, the log or the UI after it was entered.
+fn hf_token_load() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_HF).ok()?.get_password().ok().filter(|t| !t.is_empty())
+}
+
+#[tauri::command]
+async fn hub_token_set(state: State<'_, AppState>, token: Option<String>) -> R<bool> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_HF).map_err(e)?;
+    match token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        Some(t) => {
+            if !t.starts_with("hf_") || t.len() > 200 || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err("hub_token_format".into());
+            }
+            entry.set_password(&t).map_err(e)?;
+            state.hub.set_token(Some(t));
+        }
+        None => {
+            let _ = entry.delete_credential();
+            state.hub.set_token(None);
+        }
+    }
+    Ok(state.hub.token().is_some())
+}
+
+#[tauri::command]
+async fn hub_search(state: State<'_, AppState>, query: String, sort: String, limit: u32) -> R<Vec<hub::RepoSummary>> {
+    hub::search(&state.web, &query, &sort, limit, state.hub.token().as_deref()).await.map_err(e)
+}
+
+#[tauri::command]
+async fn hub_repo(state: State<'_, AppState>, id: String) -> R<hub::RepoDetail> {
+    hub::repo(&state.web, &id, "main", state.hub.token().as_deref()).await.map_err(e)
+}
+
+/// Makes a finished download show up in the model library: registers the
+/// download folder once, then indexes the repository folder.
+fn index_download(db: &Db, t: &hub::DlTask) {
+    let root = download_root(db);
+    let dirs = db.model_dirs().unwrap_or_default();
+    if !dirs.iter().any(|d| root.starts_with(d)) {
+        let _ = db.add_model_dir(&root.to_string_lossy());
+    }
+    if let Some(dir) = Path::new(&t.dest).parent() {
+        let _ = models::refresh_folder(db, dir);
+    }
+}
+
+fn download_root(db: &Db) -> PathBuf {
+    db.get_setting("download_dir")
+        .ok()
+        .flatten()
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths::data_dir().join("models"))
+}
+
+#[derive(Serialize)]
+struct HubSettings {
+    download_dir: String,
+    free_bytes: Option<u64>,
+    config: hub::DlConfig,
+    has_token: bool,
+}
+
+fn hub_settings_now(state: &AppState) -> HubSettings {
+    let dir = download_root(&state.db);
+    HubSettings {
+        free_bytes: hub::available_space(&dir),
+        download_dir: dir.to_string_lossy().into_owned(),
+        config: state.hub.config(),
+        has_token: state.hub.token().is_some(),
+    }
+}
+
+#[tauri::command]
+async fn hub_settings(state: State<'_, AppState>) -> R<HubSettings> {
+    Ok(hub_settings_now(&state))
+}
+
+#[tauri::command]
+async fn hub_settings_set(state: State<'_, AppState>, download_dir: Option<String>, config: Option<hub::DlConfig>) -> R<HubSettings> {
+    if let Some(d) = download_dir {
+        let p = PathBuf::from(&d);
+        if !p.is_absolute() {
+            return Err("download folder must be an absolute path".into());
+        }
+        std::fs::create_dir_all(&p).map_err(e)?;
+        state.db.set_setting("download_dir", &d).map_err(e)?;
+    }
+    if let Some(c) = config {
+        state.hub.set_config(c);
+    }
+    Ok(hub_settings_now(&state))
+}
+
+#[tauri::command]
+async fn hub_enqueue(state: State<'_, AppState>, repo: String, files: Vec<hub::RepoFile>, force: bool) -> R<hub::EnqueueReport> {
+    let library: Vec<(String, u64)> = models::list(&state.db).map_err(e)?.into_iter().map(|m| (m.path, m.size_bytes)).collect();
+    let root = download_root(&state.db);
+    state.hub.enqueue(&repo, "main", &files, &root, &library, force).map_err(e)
+}
+
+#[tauri::command]
+async fn hub_downloads(state: State<'_, AppState>) -> R<Vec<hub::DlTask>> {
+    Ok(state.hub.list())
+}
+
+#[tauri::command]
+async fn hub_action(state: State<'_, AppState>, id: String, action: String) -> R<()> {
+    match action.as_str() {
+        "pause" => state.hub.pause(&id),
+        "resume" => state.hub.resume(&id),
+        "cancel" => state.hub.cancel(&id),
+        "remove" => {
+            state.hub.remove(&id);
+        }
+        _ => return Err("unknown action".into()),
+    }
+    Ok(())
+}
+
+/// Shows a finished download in the file manager.
+#[tauri::command]
+async fn hub_reveal(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let t = state.hub.list().into_iter().find(|t| t.id == id && t.state == "done").ok_or("not a finished download")?;
+    app.opener().reveal_item_in_dir(&t.dest).map_err(e)
+}
+
 #[tauri::command]
 fn save_text_file(path: String, content: String) -> R<()> {
     std::fs::write(&path, content).map_err(e)
 }
 
 pub fn run() {
-    let db = Db::open_default().expect("cannot open the RunLlama database");
+    // Finishes a storage move requested last session before anything opens files.
+    let (db, _moved) = runllama_core::storage::open_database().expect("cannot open the RunLlama database");
 
+    let db = Arc::new(db);
+    let web = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .expect("HTTP client");
+    let downloader = hub::Downloader::new(db.clone(), web.clone());
+    downloader.set_token(hf_token_load());
     let state = AppState {
         db,
+        hub: downloader,
+        web,
         server: ModelManager::new(),
+        pool: ModelPool::new(),
         monitor: Mutex::new(None),
-        chat_cancel: Mutex::new(None),
+        chat_cancel: Cancels::default(),
         bench_cancel: Mutex::new(None),
+        tune_cancel: Mutex::new(None),
+        agent_cancel: Cancels::default(),
+        mcp: Default::default(),
+        vision_cache: Mutex::new(Default::default()),
     };
 
     let app = tauri::Builder::default()
@@ -667,6 +1116,11 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                cancel_page_work(&webview.state::<AppState>());
+            }
+        })
         .setup(|app| {
             let window_config = app
                 .config()
@@ -722,6 +1176,24 @@ pub fn run() {
 
             let server = app.state::<AppState>().server.clone();
 
+            // Download progress to the UI; finished files go into the model library.
+            {
+                let st = app.state::<AppState>();
+                let handle = app.handle().clone();
+                st.hub.set_sink(move |tasks| {
+                    let _ = handle.emit("hub-downloads", tasks);
+                });
+                let db = st.db.clone();
+                st.hub.set_on_done(move |t| index_download(&db, t));
+            }
+
+            {
+                let handle = app.handle().clone();
+                app.state::<AppState>().pool.set_sink(move |list| {
+                    let _ = handle.emit("pool-state", list);
+                });
+            }
+
             // Model state changes are pushed to the UI, and the pid of the
             // running server is recorded so a crashed session can be cleaned up.
             let handle = app.handle().clone();
@@ -754,6 +1226,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            hub_token_set,
+            hub_search,
+            hub_repo,
+            hub_settings,
+            hub_settings_set,
+            hub_enqueue,
+            hub_downloads,
+            hub_action,
+            hub_reveal,
             settings_all,
             settings_set,
             hw_snapshot,
@@ -773,6 +1254,16 @@ pub fn run() {
             command_preview,
             server_start,
             server_stop,
+            storage_info,
+            storage_move,
+            storage_cancel_move,
+            app_restart,
+            cleanup_scan,
+            cleanup_remove,
+            pool_budget,
+            pool_load,
+            pool_stop,
+            pool_list,
             model_state,
             server_info,
             server_log,
@@ -788,11 +1279,23 @@ pub fn run() {
             msg_truncate,
             bench_run,
             bench_cancel,
+            autotune_run,
+            autotune_cancel,
+            autotune_last,
             bench_list,
             bench_delete,
             bench_export,
             save_text_file,
             attachments_read,
+            doc_context,
+            agent_cmds::agent_run,
+            agent_cmds::agent_cancel,
+            agent_cmds::mcp_servers,
+            agent_cmds::mcp_save,
+            agent_cmds::mcp_remove,
+            agent_cmds::mcp_set_allowed,
+            agent_cmds::mcp_tools,
+            agent_cmds::mcp_stop,
             attachment_bytes,
             attachment_payload,
             attachment_original,
@@ -808,7 +1311,12 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
+            handle.state::<AppState>().pool.stop_all();
             handle.state::<AppState>().server.stop();
+            // Dropping the clients kills the MCP server processes (kill_on_drop).
+            if let Ok(mut m) = handle.state::<AppState>().mcp.try_lock() {
+                m.clear();
+            }
             let _ = std::fs::remove_file(pid_file());
         }
     });

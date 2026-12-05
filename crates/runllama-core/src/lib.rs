@@ -5,18 +5,27 @@
 //! implementation.
 
 pub mod advisor;
+pub mod agent;
+pub mod autotune;
 pub mod attach;
 pub mod backends;
 pub mod bench;
 pub mod chat;
+pub mod cleanup;
 pub mod db;
+pub mod engine;
+pub mod fileengine;
 pub mod gguf;
 pub mod hardware;
+pub mod hub;
+pub mod mcp;
+pub mod pool;
 pub mod models;
 pub mod paths;
 pub mod procjob;
 pub mod runtime;
 pub mod server;
+pub mod storage;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

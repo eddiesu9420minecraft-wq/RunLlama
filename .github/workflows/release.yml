@@ -1,0 +1,95 @@
+name: Release
+
+# Builds the Windows x64 installer and portable zip, writes SHA256SUMS.txt,
+# and attaches them to a draft Pre-release. A maintainer checks the files,
+# adds the offline signatures (.sig) and publishes the draft by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and attach to (for example v0.2.0-alpha)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+
+      - name: Check that the tag matches the app version
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne $env:TAG) { throw "tauri.conf.json version $v does not match tag $env:TAG" }
+          "VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Build installer (NSIS)
+        run: npx tauri build --bundles nsis
+
+      - name: Build CLI
+        run: cargo build --release -p runllama-cli
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist"; New-Item -ItemType Directory $out | Out-Null
+          $setup = "RunLlama_${env:VERSION}_x64-setup.exe"
+          Copy-Item "target/release/bundle/nsis/$setup" "$out/$setup"
+
+          # Portable: the program, the CLI, licences, and the `portable` marker
+          # that keeps all data in a `data` folder next to the program.
+          $p = "RunLlama_${env:VERSION}_x64-portable"
+          New-Item -ItemType Directory "$out/$p" | Out-Null
+          Copy-Item target/release/runllama-desktop.exe "$out/$p/runllama-desktop.exe"
+          Copy-Item target/release/runllama.exe "$out/$p/runllama.exe"
+          Copy-Item LICENSE, THIRD_PARTY_LICENSES.md, README.md "$out/$p/"
+          New-Item -ItemType File "$out/$p/portable" | Out-Null
+          Compress-Archive -Path "$out/$p/*" -DestinationPath "$out/$p.zip"
+          Remove-Item -Recurse "$out/$p"
+
+          # Nothing personal or large may be shipped.
+          $bad = Get-ChildItem -Recurse $out | Where-Object { $_.Extension -in ".gguf", ".db", ".sqlite", ".env", ".key" }
+          if ($bad) { throw "refusing to ship: $($bad.Name -join ', ')" }
+
+          Push-Location $out
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Out-File -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+
+      - name: Attach to a draft Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --draft --prerelease --title "RunLlama $env:TAG" --notes "Draft built by GitHub Actions. Release notes and signatures are added before publishing."
+          }
+          gh release upload $env:TAG dist/* --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runllama-${{ env.VERSION }}-windows-x64
+          path: dist/*

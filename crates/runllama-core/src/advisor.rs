@@ -216,3 +216,51 @@ mod tests {
         assert!(a.notes.contains(&"cpu_only".to_string()));
     }
 }
+
+/// Free VRAM, total VRAM and available RAM as a new load will see them.
+/// Memory held by the process `running_pid` (the model about to be replaced)
+/// counts as free.
+pub fn memory_for_load(snap: &crate::hardware::Snapshot) -> (u64, u64, u64) {
+    let (mut free, total) = snap
+        .primary_gpu()
+        .map(|g| match (g.driver_total, g.driver_used) {
+            // Prefer the driver's own accounting: it is what llama.cpp will see.
+            (Some(total), Some(used)) => (total.saturating_sub(used), total),
+            _ => (g.dedicated_total.saturating_sub(g.dedicated_used.unwrap_or(0)), g.dedicated_total),
+        })
+        .unwrap_or((0, 0));
+    if let Some(p) = &snap.process {
+        free = (free + p.gpu_dedicated.unwrap_or(0)).min(total);
+    }
+    let ram = snap.ram_available + snap.process.as_ref().map(|p| p.rss).unwrap_or(0);
+    (free, total, ram)
+}
+
+fn file_len(p: Option<&String>) -> u64 {
+    p.and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Turns `vision = auto` into `gpu` or `defer` (other values are kept).
+///
+/// The projector needs about 1 GiB of VRAM once loaded (weights plus its
+/// compute buffer). When the model does not fit in VRAM anyway, llama.cpp's
+/// automatic fit pays for that by moving MoE expert weights to the CPU, which
+/// slows every generated token (measured: Qwen3.6-35B-A3B Q2_K_XL on a 6 GB
+/// RTX 4050, 27.7 -> 24.9 tok/s). In that case the projector is left out
+/// until an image is actually sent.
+pub fn resolve_vision(p: &mut crate::server::LaunchParams, model: Option<&ModelRow>, free: u64, total: u64, ram: u64) {
+    if p.vision != "auto" {
+        return;
+    }
+    if p.mmproj_path.is_none() || p.device == "cpu" || total == 0 {
+        // Nothing to place, or no GPU reading: previous behaviour.
+        p.vision = "gpu".into();
+        return;
+    }
+    let mmproj = file_len(p.mmproj_path.as_ref());
+    let fits = match model {
+        Some(m) => advise(m, mmproj, p.ctx_size, &p.cache_type_k, free, total, ram).fits_fully,
+        None => file_len(Some(&p.model_path)) + mmproj + OVERHEAD_BYTES + RESERVE_BYTES <= free,
+    };
+    p.vision = if fits { "gpu" } else { "defer" }.into();
+}
