@@ -1,0 +1,237 @@
+[
+  {
+    "name": "model loads",
+    "ok": true,
+    "detail": "Qwen3-4B-Instruct-2507-Q4_K_M, load 4645 ms, GPU 37/37"
+  },
+  {
+    "name": "API server is off by default",
+    "ok": true,
+    "detail": "{\"port\":8790,\"lan\":false,\"autostart\":false}"
+  },
+  {
+    "name": "API server starts on 127.0.0.1:8790",
+    "ok": true,
+    "detail": "127.0.0.1:8790, models Qwen3-4B-Instruct-2507-Q4_K_M"
+  },
+  {
+    "name": "listens on loopback only",
+    "ok": true,
+    "detail": "TCP 127.0.0.1:8790 0.0.0.0:0 LISTENING 8172"
+  },
+  {
+    "name": "/health answers without a key",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "UI creates a key and shows it once",
+    "ok": true,
+    "detail": "sk-rl-1843…"
+  },
+  {
+    "name": "full key is not shown again after closing",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "key list never contains the secret or its hash",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "three keys all get answers",
+    "ok": true,
+    "detail": "200 \"Hello! Nice to meet you.\" | 200 \"Hello! Nice to meet you.\" | 200 \"Hello! Nice to meet you.\""
+  },
+  {
+    "name": "no key → 401 OpenAI error",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"You didn't provide an API key. Send it as 'Authorization: Bearer <key>'.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "wrong key → 401",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"Incorrect API key provided.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "llama-server's internal key is not accepted by the API server",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/v1/models lists the loaded model",
+    "ok": true,
+    "detail": "{\"data\":[{\"created\":0,\"id\":\"Qwen3-4B-Instruct-2507-Q4_K_M\",\"object\":\"model\",\"owned_by\":\"runllama\"}],\"object\":\"list\"}"
+  },
+  {
+    "name": "after reset the old key → 401 immediately",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"Incorrect API key provided.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "after reset the new key works",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "reset does not affect other keys",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "disabled key → 401 api_key_disabled",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"api_key_disabled\",\"message\":\"This API key is disabled.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "re-enabled key works",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "expired key → 401 api_key_expired",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"api_key_expired\",\"message\":\"This API key has expired.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "revoked key → 401",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "revoked key cannot be reset",
+    "ok": true,
+    "detail": "Error: {\"exceptionId\":1,\"text\":\"Uncaught (in promise)\",\"lineNumber\":0,\"columnNumber\":0,\"exception\":{\"type\":\"string\",\"value\":\"a revoked key cannot be reset\"}}"
+  },
+  {
+    "name": "key without access to the loaded model → 403 model_not_allowed",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"model_not_allowed\",\"message\":\"This API key does not have access to any loaded model.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "/v1/models hides models the key cannot use",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "daily quota → 429 insufficient_quota once used up",
+    "ok": true,
+    "detail": "200,200,200,200,429; tokens used before refusal 88; {\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded the daily token quota of this API key: limit 80, used 88.\",\"param\":null,\"type\":\"insufficient_quota\"}}"
+  },
+  {
+    "name": "quota counter equals the tokens in the responses",
+    "ok": true,
+    "detail": "counter 88, responses 88"
+  },
+  {
+    "name": "manual usage reset lets the key work again",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "total quota → 429 after it is reached",
+    "ok": true,
+    "detail": "200,429"
+  },
+  {
+    "name": "RPM 3 → 4th request 429 rate_limit_exceeded with Retry-After",
+    "ok": true,
+    "detail": "200,200,200,429; Retry-After 60; {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached for requests per min (RPM): limit 3. Please try again in 60s.\",\"param\":null,\"type\":\"requests\"}}"
+  },
+  {
+    "name": "TPM 50 → 429 type tokens once the minute's tokens reach 50",
+    "ok": true,
+    "detail": "200/22,200/22,200/22,429/0; {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached for tokens per min (TPM): limit 50, used 66. Please try again in 60s.\",\"param\":null,\"type\":\"tokens\"}}"
+  },
+  {
+    "name": "max 2 concurrent → 2 answered, 2 refused with 429",
+    "ok": true,
+    "detail": "200 203ms | 200 229ms | 429 5ms | 429 5ms"
+  },
+  {
+    "name": "8 parallel requests from 2 keys all succeed",
+    "ok": true,
+    "detail": "200,200,200,200,200,200,200,200; wall 3493 ms; per-request 1847/1632/1847/1846/3257/3491/3491/3490"
+  },
+  {
+    "name": "still one llama-server, same process, same model (no reload per key)",
+    "ok": true,
+    "detail": "pid 39104 → 39104"
+  },
+  {
+    "name": "streaming passes SSE through",
+    "ok": true,
+    "detail": "10 events"
+  },
+  {
+    "name": "usage chunk not added when the client did not ask",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "usage chunk present when the client asked",
+    "ok": true,
+    "detail": "data: {\"choices\":[],\"created\":1796446725,\"id\":\"chatcmpl-nxMuC0B9SNHChijMKDISaIoojP5WcmNU\",\"model\":\"D:\\\\llama\\\\models\\\\qwen3-4b\\\\Qwen3-4B-Instruct-2507-Q4_K_M.gg"
+  },
+  {
+    "name": "stream tokens are counted (3 requests)",
+    "ok": true,
+    "detail": "ok 3, out 24 (expected 24), in 42"
+  },
+  {
+    "name": "per-key stats: requests, success/error rate, speed, latency, daily and monthly rows",
+    "ok": true,
+    "detail": "requests 7, ok 7, err 0, rejected 0, in 122, out 280, 40.5 tok/s, 1556 ms, success 100.0%"
+  },
+  {
+    "name": "refused requests are counted separately",
+    "ok": true,
+    "detail": "rejected 1"
+  },
+  {
+    "name": "stopped API server refuses connections; model stays loaded",
+    "ok": true,
+    "detail": "refused"
+  },
+  {
+    "name": "start again on the same port",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "restart",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "LAN option listens on 0.0.0.0",
+    "ok": true,
+    "detail": "TCP 0.0.0.0:8790 0.0.0.0:0 LISTENING 8172"
+  },
+  {
+    "name": "back to loopback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "key works before the outside change",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "revoked from another process → 401 on the next request (no restart)",
+    "ok": true,
+    "detail": "{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"This API key has been revoked.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+  },
+  {
+    "name": "no API key in the llama-server log",
+    "ok": true,
+    "detail": "1321 lines checked"
+  },
+  {
+    "name": "no API key in any file under the data folder (DB, WAL, logs)",
+    "ok": true,
+    "detail": "14 keys checked"
+  }
+]

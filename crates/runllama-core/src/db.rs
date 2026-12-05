@@ -148,6 +148,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::fileengine::SCHEMA)?;
+        conn.execute_batch(crate::gateway::SCHEMA)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

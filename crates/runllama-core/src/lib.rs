@@ -15,6 +15,7 @@ pub mod cleanup;
 pub mod db;
 pub mod engine;
 pub mod fileengine;
+pub mod gateway;
 pub mod gguf;
 pub mod hardware;
 pub mod hub;

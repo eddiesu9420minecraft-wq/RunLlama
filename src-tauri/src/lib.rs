@@ -8,6 +8,7 @@ use runllama_core::bench::{self, BenchConfig, BenchResult};
 use runllama_core::chat::{self, ChatEvent, ChatStats, Sampling};
 use runllama_core::db::{BenchmarkRow, Conversation, Db, Message, ModelRow};
 use runllama_core::hardware::{Monitor, Snapshot};
+use runllama_core::gateway::{self, keys::{ApiKey, IssuedKey, KeySpec, KeyStats}, Gateway, GatewayConfig, GatewayStatus};
 use runllama_core::hub;
 use runllama_core::pool::{self, ModelPool};
 use runllama_core::models::{self, ScanReport};
@@ -32,6 +33,8 @@ struct AppState {
     server: ModelManager,
     /// Extra models loaded next to the main one (own processes and ports).
     pool: ModelPool,
+    /// RunLlama's own API server: API keys, quotas, rate limits, usage.
+    gateway: Gateway,
     /// Created on first use (NVML and PDH setup), off the startup path.
     monitor: Mutex<Option<Monitor>>,
     chat_cancel: Cancels,
@@ -470,6 +473,133 @@ fn server_log(state: State<'_, AppState>) -> Vec<String> {
 #[tauri::command(async)]
 fn server_api_key(state: State<'_, AppState>) -> Option<String> {
     state.server.api_key()
+}
+
+// ---- API management (RunLlama's own API server) --------------------------
+
+fn gateway_config(db: &Db) -> GatewayConfig {
+    let get = |k: &str| db.get_setting(k).ok().flatten();
+    let d = GatewayConfig::default();
+    GatewayConfig {
+        port: get("api.port").and_then(|v| v.parse().ok()).filter(|p: &u16| *p > 0).unwrap_or(d.port),
+        lan: get("api.lan").as_deref() == Some("1"),
+        autostart: get("api.autostart").as_deref() == Some("1"),
+    }
+}
+
+/// The models the API server can forward to: the main model first, then the extras.
+fn gateway_resolver(server: ModelManager, pool: ModelPool) -> gateway::Resolver {
+    Arc::new(move || {
+        let mut v = Vec::new();
+        let mut push = |i: ServerInfo, key: Option<String>| {
+            if i.status == "ready" {
+                v.push(gateway::Upstream { id: gateway::model_id(&i.model_path), path: i.model_path, base_url: i.base_url, api_key: key });
+            }
+        };
+        if let Some(i) = server.info() {
+            push(i, server.api_key());
+        }
+        for st in pool.states() {
+            if let Some(i) = st.info {
+                let key = pool.get(&i.model_path).and_then(|m| m.api_key());
+                push(i, key);
+            }
+        }
+        v
+    })
+}
+
+#[derive(Serialize)]
+struct ApiOverview {
+    status: GatewayStatus,
+    config: GatewayConfig,
+}
+
+fn api_overview_now(state: &AppState) -> ApiOverview {
+    ApiOverview { status: state.gateway.status(), config: gateway_config(&state.db) }
+}
+
+#[tauri::command(async)]
+fn api_overview(state: State<'_, AppState>) -> ApiOverview {
+    api_overview_now(&state)
+}
+
+/// Saves the settings. A running server keeps its address until it is restarted.
+#[tauri::command(async)]
+fn api_config_set(state: State<'_, AppState>, config: GatewayConfig) -> R<ApiOverview> {
+    if config.port < 1024 {
+        return Err("port_range".into());
+    }
+    state.db.set_setting("api.port", &config.port.to_string()).map_err(e)?;
+    state.db.set_setting("api.lan", if config.lan { "1" } else { "0" }).map_err(e)?;
+    state.db.set_setting("api.autostart", if config.autostart { "1" } else { "0" }).map_err(e)?;
+    Ok(api_overview_now(&state))
+}
+
+#[tauri::command]
+async fn api_server_start(state: State<'_, AppState>) -> R<ApiOverview> {
+    state.gateway.start(&gateway_config(&state.db)).map_err(e)?;
+    Ok(api_overview_now(&state))
+}
+
+#[tauri::command]
+async fn api_server_stop(state: State<'_, AppState>) -> R<ApiOverview> {
+    state.gateway.stop().await;
+    Ok(api_overview_now(&state))
+}
+
+#[tauri::command]
+async fn api_server_restart(state: State<'_, AppState>) -> R<ApiOverview> {
+    state.gateway.restart(&gateway_config(&state.db)).await.map_err(e)?;
+    Ok(api_overview_now(&state))
+}
+
+#[tauri::command(async)]
+fn api_keys_list(state: State<'_, AppState>) -> Vec<ApiKey> {
+    state.gateway.keys().list()
+}
+
+/// Returns the full key once; it is not stored and cannot be shown again.
+#[tauri::command(async)]
+fn api_key_create(state: State<'_, AppState>, spec: KeySpec) -> R<IssuedKey> {
+    state.gateway.keys().create(&spec).map_err(e)
+}
+
+#[tauri::command(async)]
+fn api_key_update(state: State<'_, AppState>, id: String, spec: KeySpec) -> R<ApiKey> {
+    state.gateway.keys().update(&id, &spec).map_err(e)
+}
+
+/// New secret for the key; the old one stops working immediately.
+#[tauri::command(async)]
+fn api_key_reset(state: State<'_, AppState>, id: String) -> R<IssuedKey> {
+    state.gateway.keys().reset(&id).map_err(e)
+}
+
+#[tauri::command(async)]
+fn api_key_set_enabled(state: State<'_, AppState>, id: String, enabled: bool) -> R<ApiKey> {
+    state.gateway.keys().set_enabled(&id, enabled).map_err(e)
+}
+
+#[tauri::command(async)]
+fn api_key_revoke(state: State<'_, AppState>, id: String) -> R<ApiKey> {
+    state.gateway.keys().revoke(&id).map_err(e)
+}
+
+#[tauri::command(async)]
+fn api_key_delete(state: State<'_, AppState>, id: String) -> R<()> {
+    state.gateway.keys().delete(&id).map_err(e)
+}
+
+#[tauri::command(async)]
+fn api_key_reset_usage(state: State<'_, AppState>, id: String, history: bool) -> R<ApiKey> {
+    state.gateway.keys().reset_usage(&id, history).map_err(e)
+}
+
+/// Statistics for one key, or for all keys together when `id` is null.
+#[tauri::command(async)]
+fn api_stats(state: State<'_, AppState>, id: Option<String>, days: u32) -> R<KeyStats> {
+    state.gateway.keys().stats(id.as_deref(), days.clamp(1, 366) as usize).map_err(e)
 }
 
 // ---- chat ----------------------------------------------------------------
@@ -1088,12 +1218,17 @@ pub fn run() {
         .expect("HTTP client");
     let downloader = hub::Downloader::new(db.clone(), web.clone());
     downloader.set_token(hf_token_load());
+    let server = ModelManager::new();
+    let pool = ModelPool::new();
+    let keys = gateway::keys::KeyStore::open(db.clone()).expect("cannot read the API keys");
+    let gateway = Gateway::new(keys, gateway_resolver(server.clone(), pool.clone()));
     let state = AppState {
         db,
         hub: downloader,
         web,
-        server: ModelManager::new(),
-        pool: ModelPool::new(),
+        server,
+        pool,
+        gateway,
         monitor: Mutex::new(None),
         chat_cancel: Cancels::default(),
         bench_cancel: Mutex::new(None),
@@ -1175,6 +1310,20 @@ pub fn run() {
             });
 
             let server = app.state::<AppState>().server.clone();
+
+            // The API server, if the user chose to start it with RunLlama.
+            {
+                let st = app.state::<AppState>();
+                let cfg = gateway_config(&st.db);
+                if cfg.autostart {
+                    let gw = st.gateway.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(err) = gw.start(&cfg) {
+                            eprintln!("[RunLlama] API server did not start: {err}");
+                        }
+                    });
+                }
+            }
 
             // Download progress to the UI; finished files go into the model library.
             {
@@ -1268,6 +1417,20 @@ pub fn run() {
             server_info,
             server_log,
             server_api_key,
+            api_overview,
+            api_config_set,
+            api_server_start,
+            api_server_stop,
+            api_server_restart,
+            api_keys_list,
+            api_key_create,
+            api_key_update,
+            api_key_reset,
+            api_key_set_enabled,
+            api_key_revoke,
+            api_key_delete,
+            api_key_reset_usage,
+            api_stats,
             chat_send,
             chat_cancel,
             conv_list,

@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import {
-  Activity, Bot, Compass, Cpu, Download, Film, Gauge, HardDrive, Home as HomeIcon, Image as ImageIcon, Layers, MemoryStick,
+  Activity, Bot, Compass, Cpu, Download, Film, Gauge, HardDrive, Home as HomeIcon, Image as ImageIcon, KeyRound, Layers, MemoryStick,
   MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, Plug, ScrollText, Server, Settings as SettingsIcon, Zap, type LucideIcon,
 } from "lucide-react";
 import { bytes, int, num } from "./lib/format";
@@ -12,6 +12,7 @@ import Monitor from "./pages/Monitor";
 import Benchmark from "./pages/Benchmark";
 import Settings from "./pages/Settings";
 import ApiService from "./pages/ApiService";
+import ApiManager from "./pages/ApiManager";
 import Planned from "./pages/Planned";
 import Agent from "./pages/Agent";
 import Mcp from "./pages/Mcp";
@@ -44,6 +45,7 @@ const NAV: { group?: TKey; items: NavItem[] }[] = [
     { id: "agent", icon: Bot, label: "nav_agent" },
     { id: "mcp", icon: Plug, label: "nav_mcp" },
     { id: "api", icon: Server, label: "nav_api" },
+    { id: "apikeys", icon: KeyRound, label: "nav_api_mgmt" },
   ] },
   { group: "grp_system", items: [
     { id: "bench", icon: Gauge, label: "nav_bench" },
@@ -134,6 +136,7 @@ function PageView() {
     case "bench": return <Benchmark />;
     case "settings": return <Settings />;
     case "api": return <ApiService />;
+    case "apikeys": return <ApiManager />;
     case "explore": return <Explore />;
     case "downloads": return <Downloads />;
     case "agent": return <Agent />;
