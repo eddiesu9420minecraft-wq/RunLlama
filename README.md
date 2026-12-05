@@ -5,7 +5,7 @@
 RunLlama 是一個在你自己電腦上管理與執行本地 AI 模型的桌面應用程式與 CLI。
 永久免費、沒有帳號、沒有訂閱、沒有廣告、沒有遙測。所有推理都在本機完成。
 
-**目前狀態：`v0.2.0-alpha`（開發中，尚未正式發布）。**
+**目前狀態：`v0.2.0-alpha` Pre-release（Windows x64）。** 下載：[Releases](https://github.com/eddiesu9420minecraft-wq/RunLlama/releases)。安裝教學與系統需求：[docs/INSTALL.md](docs/INSTALL.md)。更新日誌：[中文](docs/RELEASE_NOTES_v0.2.0-alpha.md)、[English](CHANGELOG.md)。
 這份文件只描述已經實作並實測的功能；尚未完成的部分在[功能狀態](#功能狀態)中明確標示。
 
 English summary: [see below](#english).
@@ -56,6 +56,7 @@ cargo test -p runllama-core  # 核心單元測試
 
 - `target/release/runllama-desktop.exe` — 桌面程式（安裝後捷徑名稱為 RunLlama；與 CLI 分開命名，因為 Windows 檔名不分大小寫）
 - `target/release/bundle/nsis/` — Windows 安裝檔
+- 便攜版：把 `runllama-desktop.exe`、`runllama.exe` 與一個名為 `portable` 的空檔案放在同一個資料夾，資料就會存在旁邊的 `data` 資料夾（見 `.github/workflows/release.yml`）
 - `target/release/runllama.exe` — CLI
 
 RunLlama 不內含 llama.cpp。請自行安裝 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 release；RunLlama 會在常見位置尋找 `llama-server`，也可以在「設定 → 推理引擎」手動指定。
@@ -120,7 +121,7 @@ RunLlama 以 [MIT 授權](LICENSE) 釋出。
 
 RunLlama is a free, local-first desktop app and CLI for managing and running AI models on your own hardware. No account, no subscription, no ads, no telemetry.
 
-Status: `v0.2.0-alpha`, in development, not released. It provides local GGUF model management, llama.cpp process management (CUDA / CPU / hybrid, tested on an RTX 4050 Laptop 6 GB), a streaming chat UI, real measured performance statistics, a benchmark with JSON/CSV/log export, hardware monitoring (Windows), and a CLI that shares the same Rust core.
+Status: `v0.2.0-alpha` Pre-release for Windows x64. Download from [Releases](https://github.com/eddiesu9420minecraft-wq/RunLlama/releases); requirements and installation: [docs/INSTALL.md](docs/INSTALL.md); changes: [CHANGELOG.md](CHANGELOG.md). It provides local GGUF model management, llama.cpp process management (CUDA / CPU / hybrid, tested on an RTX 4050 Laptop 6 GB), a streaming chat UI, real measured performance statistics, a benchmark with JSON/CSV/log export, hardware monitoring (Windows), and a CLI that shares the same Rust core.
 
 New in v0.2.0-alpha: Hugging Face search and downloads (pause, resume, SHA-256 check, speed limit), several models loaded at once with a memory budget, on-demand vision projector, long-document Q&A with cited sources (File Engine), a movable `ssd://` storage root, clean-up of files left by older versions, AutoTune, an agent with local read-only tools, an MCP client (stdio), and an experimental pure-Rust inference engine (CLI, llama architecture, CPU).
 
