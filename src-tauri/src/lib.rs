@@ -34,10 +34,10 @@ struct AppState {
     pool: ModelPool,
     /// Created on first use (NVML and PDH setup), off the startup path.
     monitor: Mutex<Option<Monitor>>,
-    chat_cancel: Mutex<Option<Arc<Notify>>>,
+    chat_cancel: Cancels,
     bench_cancel: Mutex<Option<Arc<Notify>>>,
     tune_cancel: Mutex<Option<(Arc<Notify>, Arc<std::sync::atomic::AtomicBool>)>>,
-    agent_cancel: Mutex<Option<Arc<Notify>>>,
+    agent_cancel: Cancels,
     /// MCP servers the user added, started on first use.
     mcp: agent_cmds::McpClients,
     /// Last vision placement decided by llama.cpp's fit, keyed by the settings
@@ -499,13 +499,13 @@ async fn chat_send(
         .unwrap_or_else(|| state.server.clone());
     let info = mgr.info().filter(|i| i.status == "ready").ok_or("no model is loaded")?;
     let cancel = Arc::new(Notify::new());
-    *state.chat_cancel.lock().unwrap() = Some(cancel.clone());
+    let token = state.chat_cancel.add(cancel.clone());
     let key = mgr.api_key();
     let res = chat::stream_chat(mgr.http(), &info.base_url, key.as_deref(), &messages, &sampling, cancel, |ev| {
         let _ = on_event.send(ev);
     })
     .await;
-    *state.chat_cancel.lock().unwrap() = None;
+    state.chat_cancel.remove(token);
     let out = res.map_err(e)?;
     Ok(ChatReply {
         content: out.content,
@@ -517,9 +517,7 @@ async fn chat_send(
 
 #[tauri::command]
 fn chat_cancel(state: State<'_, AppState>) {
-    if let Some(c) = state.chat_cancel.lock().unwrap().as_ref() {
-        c.notify_one();
-    }
+    state.chat_cancel.cancel_all();
 }
 
 #[tauri::command]
@@ -680,6 +678,47 @@ fn autotune_cancel(state: State<'_, AppState>) {
 #[tauri::command(async)]
 fn autotune_last(state: State<'_, AppState>) -> Option<Value> {
     state.db.get_setting("autotune_last").ok().flatten().and_then(|j| serde_json::from_str(&j).ok())
+}
+
+/// Cancel handles of the requests that are running now. A list, not a single
+/// slot: when the page reloads, the IPC layer can send a command that is still
+/// running a second time, and both copies must be stoppable.
+#[derive(Default)]
+pub struct Cancels {
+    next: std::sync::atomic::AtomicU64,
+    list: Mutex<Vec<(u64, Arc<Notify>)>>,
+}
+
+impl Cancels {
+    pub fn add(&self, n: Arc<Notify>) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.list.lock().unwrap().push((id, n));
+        id
+    }
+    pub fn remove(&self, id: u64) {
+        self.list.lock().unwrap().retain(|(i, _)| *i != id);
+    }
+    pub fn cancel_all(&self) {
+        for (_, n) in self.list.lock().unwrap().iter() {
+            n.notify_one();
+        }
+    }
+}
+
+/// Stops everything the page was waiting for. Called when the page starts
+/// loading again (a reload): the old page is gone, so nobody will read the
+/// result, and an unfinished generation would make the next request wait.
+/// Downloads are not stopped; they run in the background on purpose.
+fn cancel_page_work(state: &AppState) {
+    state.chat_cancel.cancel_all();
+    state.agent_cancel.cancel_all();
+    if let Some(c) = state.bench_cancel.lock().unwrap().as_ref() {
+        c.notify_one();
+    }
+    if let Some((c, s)) = state.tune_cancel.lock().unwrap().as_ref() {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+        c.notify_one();
+    }
 }
 
 #[tauri::command]
@@ -1056,10 +1095,10 @@ pub fn run() {
         server: ModelManager::new(),
         pool: ModelPool::new(),
         monitor: Mutex::new(None),
-        chat_cancel: Mutex::new(None),
+        chat_cancel: Cancels::default(),
         bench_cancel: Mutex::new(None),
         tune_cancel: Mutex::new(None),
-        agent_cancel: Mutex::new(None),
+        agent_cancel: Cancels::default(),
         mcp: Default::default(),
         vision_cache: Mutex::new(Default::default()),
     };
@@ -1077,6 +1116,11 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                cancel_page_work(&webview.state::<AppState>());
+            }
+        })
         .setup(|app| {
             let window_config = app
                 .config()

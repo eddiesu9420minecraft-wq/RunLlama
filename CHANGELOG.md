@@ -10,6 +10,7 @@ Built on the `nightly` branch. Every item below was tested on the development ma
 ### Fixed
 - Generation slowdown on large models with a vision projector: the projector is no longer always placed on the GPU. In "auto" it is loaded only when it fits, otherwise when an image is sent (70e8114). Qwen3.6-35B-A3B Q2_K_XL: 22.0 → 25.1 tok/s in the GUI while a video was playing; a quieter rerun with the CLI benchmark (ctx 16384, 400 tokens × 3) gave 27.43 / 28.11 / 28.14, average **27.89 tok/s**. See `docs/PERF_REGRESSION_2026-12-04.md`.
 - AutoTune and chat: a request sent on a kept-alive connection that llama-server had just closed failed with "error sending request". It is now retried once when it failed before reaching the server, and idle connections are dropped after 4 s.
+- Reloading the page during a generation now stops it in llama-server. A reload made the IPC layer send the running `chat_send` a second time, and only the copy was cancelled; every running chat and agent request is now tracked and stopped when the page starts loading. Tested with Qwen3-4B on the CPU: the next request answered in 0.53 s instead of waiting 16–44 s.
 
 ### Added
 - **Explore and Downloads** (5b8dcf7): Hugging Face search, repository details, per-file fit estimate, downloads with pause/resume (survives restarts), SHA-256 check, 1–6 parallel downloads, speed limit, free-space check, no duplicates, token stored in the Windows Credential Manager.
@@ -28,12 +29,12 @@ Built on the `nightly` branch. Every item below was tested on the development ma
 - The sidebar no longer marks Explore, Downloads, Agent and MCP as planned.
 
 ### Not done in this version
-- Image, video and voice generation (need extra runtimes and model downloads).
+- Image, video and voice generation (need extra runtimes and model downloads). Design for optional backends: `docs/CREATIVE_BACKENDS.md`.
 - MCP over HTTP/SSE, MCP resources and prompts, asking before every MCP call (an allow-list is used instead).
 - Rust engine: other architectures, BPE tokenizers, GPU, mmap, batched prompts.
 
 ### Known issues
-- Reloading the page during a generation does not cancel it in the backend; the next request waits until it ends.
+- A reload can make the IPC layer send a command that is still running a second time. Chat and agent requests are stopped; other long commands (for example loading a model) are not guarded yet.
 - `llama-fit-params` estimates a larger compute buffer than llama-server uses, so "auto" may defer the vision projector for small models that would fit.
 
 ## [0.1.0-alpha] — 2026-12-04 (unreleased)
