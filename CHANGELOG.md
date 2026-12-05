@@ -3,6 +3,15 @@
 All notable changes to RunLlama are recorded here. Dates are ISO 8601.
 Nothing in this file has been released; `v0.1.0-alpha` and `v0.2.0-alpha` are development builds.
 
+## [Unreleased] — perf/project-40
+
+### Changed
+- **AutoTune** now tries threads = physical cores + 2 and a "more-on-gpu" setting (512 MiB VRAM margin, micro-batch 256), then measures the two best changes together; 400 tokens × 3 runs per setting. Qwen3.6-35B-A3B Q2_K_XL, same-session interleaved runs: CLI 26.67 → 29.99 tok/s, GUI 24.98 → 28.40 tok/s. 30 / 35 / 40 tok/s were not reached; the analysis is in `docs/PERF_PROJECT40.md`.
+- AutoTune and benchmark results are also written to `ssd://benchmarks/`.
+
+### Added
+- CLI: `runllama autotune <model>`; `--ubatch` and `--vram-margin` launch options.
+
 ## [0.2.0-alpha] — 2026-12-05 (unreleased)
 
 Built on the `nightly` branch. Every item below was tested on the development machine (RTX 4050 Laptop 6 GB, Ryzen 7 7445HS, 32 GB, Windows 11) unless it says otherwise. Details and measurements are in `NIGHTLY_PROGRESS.md` and the documents under `docs/`.
