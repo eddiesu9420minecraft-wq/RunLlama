@@ -17,8 +17,9 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   SetOutPath "$INSTDIR"
-  ; Staged by scripts/stage-cli.mjs (tauri beforeBundleCommand).
-  File "/oname=runllama.exe" "${__FILEDIR__}\..\bin\runllama.exe"
+  ; Tauri copies this file next to installer.nsi (<target>\release\nsis\x64);
+  ; scripts/stage-cli.mjs (beforeBundleCommand) has built <target>\release\runllama.exe.
+  File "/oname=runllama.exe" "${__FILEDIR__}\..\..\runllama.exe"
 
   ClearErrors
   ${GetParameters} $R0
